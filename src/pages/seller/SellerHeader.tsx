@@ -22,6 +22,7 @@ export const SellerHeader: FC<SellerHeaderProps> = ({
   // Derive section title from route
   const getSectionTitle = (path: string): string => {
     if (path.includes('/seller/listings')) return 'My Listings';
+    if (path.includes('/seller/fulfillment-locations')) return 'Pickup Locations';
     if (path.includes('/seller/orders')) return 'Orders';
     if (path.includes('/seller/earnings')) return 'Earnings';
     if (path.includes('/seller/store-settings')) return 'Store Settings';

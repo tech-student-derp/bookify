@@ -12,7 +12,7 @@ async function phase4Request<T>(action: string, options: { method?: 'GET' | 'POS
 }
 
 export interface ActivityEvent { event_key: string; title: string; description: string; occurred_at: string; route: string }
-export interface NotificationRecord { type: string; notification_key: string; title: string; message: string; occurred_at: string; section: string; is_read: boolean }
+export interface NotificationRecord { type: string; notification_key: string; title: string; message: string; details?: string; occurred_at: string; section: string; is_read: boolean }
 export interface NotificationPreference { type: string; label: string; enabled: boolean }
 export interface AuditRecord { id: number; action: string; target_type: string; target_id: number | null; details: Record<string, unknown> | null; created_at: string; actor_id: number | null; actor_name: string }
 export interface ReportData {

@@ -8,6 +8,7 @@ require_once __DIR__ . '/../config/session.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../middleware/auth.php';
 require_once __DIR__ . '/../utils/csrf.php';
+require_once __DIR__ . '/../utils/private_listing_files.php';
 require_once __DIR__ . '/../utils/listing_media.php';
 require_once __DIR__ . '/../utils/cart_rules.php';
 

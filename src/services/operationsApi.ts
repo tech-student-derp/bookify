@@ -18,6 +18,7 @@ export interface OrderRecord {
   cancellation_status: 'none' | 'pending' | 'approved' | 'rejected'; created_at: string; item_count: number;
 }
 export interface OrderDetails extends OrderRecord {
+  payment_method: 'cash_on_delivery' | null; payment_status: 'pending' | 'paid' | null;
   recipient_name: string; recipient_phone: string; address_line: string; barangay: string; city: string; province: string;
   region: string; postal_code: string | null; cancellation_reason: string | null; cancellation_requested_at: string | null;
   updated_at: string;
@@ -61,6 +62,7 @@ export function listOrders(params: Record<string, string>) { return operationsRe
 export function getOrder(id: number) { return operationsRequest<{ order: OrderDetails; items: OrderItemRecord[]; delivery: Pick<DeliveryRecord, 'id' | 'status' | 'assigned_staff_id' | 'notes' | 'assigned_at' | 'updated_at' | 'assigned_staff_name'> | null }>('order', { params: { id: String(id) } }); }
 export function updateOrderStatus(body: { order_id: number; status: OrderStatus; reason: string }) { return operationsRequest<{ message: string }>('order-status', { method: 'POST', body }); }
 export function reviewCancellation(body: { order_id: number; decision: 'approved' | 'rejected'; reason: string }) { return operationsRequest<{ message: string }>('cancellation-review', { method: 'POST', body }); }
+export function recordCodPayment(order_id: number) { return operationsRequest<{ message: string }>('cod-payment', { method: 'POST', body: { order_id } }); }
 export function listDeliveries(params: Record<string, string>) { return operationsRequest<{ deliveries: DeliveryRecord[]; staff: StaffOption[] } & PageResult>('deliveries', { params }); }
 export function updateDelivery(body: { delivery_id: number; status: DeliveryStatus; assigned_staff_id: number | null; notes: string }) { return operationsRequest<{ message: string }>('delivery-update', { method: 'POST', body }); }
 export function listRefunds(params: Record<string, string>) { return operationsRequest<{ refunds: RefundRecord[]; payment_processing_available: false } & PageResult>('refunds', { params }); }

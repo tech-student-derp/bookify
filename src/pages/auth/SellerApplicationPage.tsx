@@ -2,6 +2,7 @@ import { type FC, useCallback, useEffect, useState, type FormEvent } from 'react
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { getCurrentSellerApplication, submitSellerApplication, type SellerApplication } from '../../services/sellerApplicationApi';
+import './SellerApplicationPage.css';
 
 const SellerApplicationPage: FC = () => {
   const { user, refreshAuth } = useAuth();
@@ -51,6 +52,7 @@ const SellerApplicationPage: FC = () => {
       && ['jpg', 'jpeg', 'png'].includes(extension ?? '')
       && idDocument.size > 0
       && idDocument.size <= 5 * 1024 * 1024;
+
     setPhoneError(validPhone ? '' : 'Enter a valid Philippine mobile number (e.g. 09171234567 or +639171234567).');
     setDocumentError(validDocument ? '' : 'Choose a valid JPG, JPEG, or PNG image up to 5 MB.');
     if (!validPhone || !idDocument || !validDocument) return;
@@ -67,154 +69,180 @@ const SellerApplicationPage: FC = () => {
     }
   };
 
+  const canApply = !loading && user?.role === 'customer' && user.is_verified
+    && application?.status !== 'pending' && application?.status !== 'approved';
+
   return (
-    <div
-      style={{
-        minHeight: '100svh',
-        background: 'var(--bg)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '88px 24px 64px',
-        fontFamily: "'Geist Mono', monospace",
-      }}
-    >
-      <div style={{ width: '100%', maxWidth: '560px' }}>
-        {/* Header */}
-        <div style={{ marginBottom: '36px' }}>
-          <span style={{ display: 'inline-block', fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--accent)', marginBottom: '10px' }}>
-            Seller Program
-          </span>
-          <h1 style={{ fontSize: 'clamp(1.4rem, 3vw, 2rem)', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text-heading)', margin: '0 0 12px', lineHeight: 1.2 }}>
-            Become a Seller
-          </h1>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.75 }}>
-            Join Bookify's seller program and start listing your books. Applications are reviewed by our team.
-          </p>
-        </div>
-
-        {/* Application status and submission */}
-        <div
-          style={{
-            padding: '20px 24px',
-            borderRadius: '12px',
-            border: '1px solid var(--border)',
-            background: 'var(--surface)',
-            marginBottom: '28px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-              Application status
-            </span>
-            <span
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: 600,
-                padding: '2px 8px',
-                borderRadius: '999px',
-                background: 'oklch(65% 0.18 60 / 0.12)',
-                color: 'oklch(65% 0.18 60)',
-                border: '1px solid oklch(65% 0.18 60 / 0.3)',
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-              }}
-            >
-              {loading ? 'Loading' : application?.status ?? 'Not applied'}
-            </span>
+    <main className="seller-app-page">
+      <div className="seller-app-shell">
+        <header className="seller-app-heading">
+          <div className="seller-app-heading-copy">
+            <span className="seller-app-kicker"><BookIcon /> Bookify Seller Program</span>
+            <h1>Bring your books to Bookify.</h1>
+            <p>Apply for seller access with your contact number and a photo of your government-issued ID. Our team will review your details before enabling listings.</p>
           </div>
-          <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.7 }}>
-            Applications use your existing Bookify account details and are reviewed by Bookify staff.
-          </p>
-          {application && <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '10px 0 0' }}>Submitted {new Date(application.applied_at).toLocaleDateString('en-PH')}{application.reviewed_at ? ` · reviewed ${new Date(application.reviewed_at).toLocaleDateString('en-PH')}` : ''}</p>}
-          {application?.status === 'rejected' && application.notes && <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '10px 0 0' }}>Review note: {application.notes}</p>}
-          {error && <p role="alert" style={{ fontSize: '0.82rem', color: 'oklch(55% 0.2 25)', margin: '12px 0 0' }}>{error}</p>}
-          {!loading && user?.role === 'customer' && user.is_verified && application?.status !== 'pending' && application?.status !== 'approved' && <form onSubmit={apply} noValidate style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div>
-              <label htmlFor="seller-phone-number" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Phone number <span aria-hidden="true">*</span></label>
-              <input id="seller-phone-number" name="phone_number" type="tel" autoComplete="tel" maxLength={20} required value={phoneNumber} onChange={(event) => { setPhoneNumber(event.target.value); setPhoneError(''); }} placeholder="09171234567 or +639171234567" aria-invalid={!!phoneError} aria-describedby="seller-phone-help" style={{ width: '100%', padding: '10px 12px', border: `1px solid ${phoneError ? 'oklch(55% 0.2 25)' : 'var(--border)'}`, borderRadius: '8px', background: 'var(--bg)', color: 'var(--text)', font: 'inherit', fontSize: '0.84rem', boxSizing: 'border-box' }} />
-              <small id="seller-phone-help" style={{ display: 'block', marginTop: '5px', color: 'var(--text-muted)', fontSize: '0.72rem' }}>Use a Philippine mobile number.</small>
-              {phoneError && <small id="seller-phone-error" role="alert" style={{ display: 'block', marginTop: '5px', color: 'oklch(55% 0.2 25)', fontSize: '0.75rem' }}>{phoneError}</small>}
+          <div className="seller-app-heading-aside" aria-label="Seller application requirements">
+            <span className="seller-app-requirement-number">02</span>
+            <span><strong>Details to submit</strong><small>Contact number · Photo ID</small></span>
+          </div>
+        </header>
+
+        <div className="seller-app-layout">
+          <section className="seller-app-card" aria-labelledby="seller-application-form-title">
+            <div className="seller-app-card-heading">
+              <div>
+                <span className="seller-app-section-label">Application</span>
+                <h2 id="seller-application-form-title">Your seller details</h2>
+                <p>Use information you can verify if our team needs to follow up.</p>
+              </div>
+              {application && <StatusBadge status={loading ? 'loading' : application.status} />}
             </div>
-            <div>
-              <label htmlFor="seller-id-document" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Government-issued ID <span aria-hidden="true">*</span></label>
-              <input id="seller-id-document" name="id_document" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required onChange={(event) => { setIdDocument(event.target.files?.[0] ?? null); setDocumentError(''); }} aria-invalid={!!documentError} aria-describedby="seller-id-help" style={{ display: 'block', width: '100%', padding: '8px', border: `1px solid ${documentError ? 'oklch(55% 0.2 25)' : 'var(--border)'}`, borderRadius: '8px', background: 'var(--bg)', color: 'var(--text)', font: 'inherit', fontSize: '0.78rem', boxSizing: 'border-box' }} />
-              <small id="seller-id-help" style={{ display: 'block', marginTop: '5px', color: 'var(--text-muted)', fontSize: '0.72rem' }}>JPG, JPEG, or PNG up to 5 MB. A National ID is recommended. Use a fictional/sample ID for presentation testing.</small>
-              {documentError && <small id="seller-id-error" role="alert" style={{ display: 'block', marginTop: '5px', color: 'oklch(55% 0.2 25)', fontSize: '0.75rem' }}>{documentError}</small>}
-            </div>
-            <button type="submit" disabled={submitting} style={{ alignSelf: 'flex-start', padding: '10px 16px', border: 0, borderRadius: '8px', color: 'white', background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))', font: 'inherit', fontSize: '.82rem', fontWeight: 600, cursor: submitting ? 'wait' : 'pointer' }}>{submitting ? 'Submitting…' : application?.status === 'rejected' ? 'Apply again' : 'Submit seller application'}</button>
-          </form>}
-          {user && !user.is_verified && <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '14px 0 0' }}>Verify your email before applying. <Link to="/resend-verification" style={{ color: 'var(--accent)' }}>Verify your account</Link></p>}
-          {application?.status === 'approved' && <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '14px 0 0' }}>Your account is approved as a seller. <Link to="/seller/overview" style={{ color: 'var(--accent)', fontWeight: 600 }}>Open your Seller Dashboard</Link></p>}
+
+            {application && (
+              <div className={`seller-app-status seller-app-status-${application.status}`} role="status">
+                <StatusIcon status={application.status} />
+                <div>
+                  <strong>{statusHeading(application.status)}</strong>
+                  <p>{statusMessage(application.status)}</p>
+                  <small>Submitted {formatDate(application.applied_at)}{application.reviewed_at ? ` · reviewed ${formatDate(application.reviewed_at)}` : ''}</small>
+                  {application.status === 'rejected' && (
+                    <Link className="seller-app-inbox-link" to="/dashboard">Open your dashboard inbox <ArrowIcon /></Link>
+                  )}
+                  {application.status === 'approved' && (
+                    <Link className="seller-app-inbox-link" to="/seller/overview">Open your seller dashboard <ArrowIcon /></Link>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {error && <p className="seller-app-error" role="alert">{error}</p>}
+
+            {canApply && (
+              <form onSubmit={apply} noValidate className="seller-app-form">
+                <div className="seller-app-field-grid">
+                  <section className="seller-app-field-group" aria-labelledby="seller-contact-title">
+                    <div className="seller-app-field-heading">
+                      <span>01</span>
+                      <div><h3 id="seller-contact-title">Contact information</h3><p>We’ll use this number if the review team needs to reach you.</p></div>
+                    </div>
+                    <label htmlFor="seller-phone-number">Philippine mobile number <span aria-hidden="true">*</span></label>
+                    <input
+                      id="seller-phone-number"
+                      name="phone_number"
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={20}
+                      required
+                      value={phoneNumber}
+                      onChange={(event) => { setPhoneNumber(event.target.value); setPhoneError(''); }}
+                      placeholder="09171234567 or +639171234567"
+                      aria-invalid={!!phoneError}
+                      aria-describedby={phoneError ? 'seller-phone-error seller-phone-help' : 'seller-phone-help'}
+                    />
+                    <small id="seller-phone-help" className="seller-app-help">Enter a valid Philippine mobile number.</small>
+                    {phoneError && <small id="seller-phone-error" className="seller-app-field-error" role="alert">{phoneError}</small>}
+                  </section>
+
+                  <section className="seller-app-field-group" aria-labelledby="seller-document-title">
+                    <div className="seller-app-field-heading">
+                      <span>02</span>
+                      <div><h3 id="seller-document-title">Identity document</h3><p>A clear image helps us verify your seller application.</p></div>
+                    </div>
+                    <label htmlFor="seller-id-document">Government-issued ID <span aria-hidden="true">*</span></label>
+                    <input
+                      id="seller-id-document"
+                      className="seller-app-file-input"
+                      name="id_document"
+                      type="file"
+                      accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                      required
+                      onChange={(event) => { setIdDocument(event.target.files?.[0] ?? null); setDocumentError(''); }}
+                      aria-invalid={!!documentError}
+                      aria-describedby={documentError ? 'seller-id-error seller-id-help' : 'seller-id-help'}
+                    />
+                    <small id="seller-id-help" className="seller-app-help">JPG or PNG · Up to 5 MB. A National ID is recommended.</small>
+                    {idDocument && <small className="seller-app-file-name">Selected: {idDocument.name}</small>}
+                    {documentError && <small id="seller-id-error" className="seller-app-field-error" role="alert">{documentError}</small>}
+                  </section>
+                </div>
+
+                <div className="seller-app-form-footer">
+                  <p><ShieldIcon /> Your ID is stored securely and used only for application review.</p>
+                  <button className="seller-app-submit" type="submit" disabled={submitting}>
+                    {submitting ? 'Submitting…' : application?.status === 'rejected' ? 'Apply again' : 'Submit application'}
+                    {!submitting && <ArrowIcon />}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!loading && user?.role === 'customer' && !user.is_verified && (
+              <div className="seller-app-verification-notice">
+                <ShieldIcon />
+                <p>Verify your email before applying. <Link to="/resend-verification">Verify your account</Link></p>
+              </div>
+            )}
+            {loading && <div className="seller-app-loading" role="status">Loading your application status…</div>}
+            {!loading && user?.role !== 'customer' && application?.status !== 'approved' && (
+              <div className="seller-app-verification-notice"><ShieldIcon /><p>Seller applications are available to verified customer accounts.</p></div>
+            )}
+          </section>
+
+          <aside className="seller-app-sidebar">
+            <section className="seller-app-next-card">
+              <span className="seller-app-section-label">What happens next</span>
+              <h2>A quick review, then you’re ready to list.</h2>
+              <ol>
+                <li><span>1</span><p>Send your contact number and ID photo.</p></li>
+                <li><span>2</span><p>Bookify staff reviews your application.</p></li>
+                <li><span>3</span><p>Approved sellers can start listing books.</p></li>
+              </ol>
+              <div className="seller-app-help-note"><BookIcon /><p>Questions about your account? Visit your <Link to="/account">account page</Link>.</p></div>
+            </section>
+            {user && <p className="seller-app-account-note">Applying as <strong>{user.email}</strong></p>}
+          </aside>
         </div>
-
-        {/* What to expect */}
-        <div style={{ marginBottom: '36px' }}>
-          <p style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)', margin: '0 0 16px' }}>
-            What to expect
-          </p>
-          {[
-            { step: '01', text: 'Submit a seller application with basic information.' },
-            { step: '02', text: 'Our team reviews your application, typically within a few business days.' },
-            { step: '03', text: 'Approved sellers can start listing books immediately.' },
-            { step: '04', text: 'Rejected applicants retain their customer account with no changes.' },
-          ].map((item) => (
-            <div
-              key={item.step}
-              style={{
-                display: 'flex',
-                gap: '14px',
-                alignItems: 'flex-start',
-                padding: '12px 0',
-                borderBottom: '1px solid var(--border)',
-              }}
-            >
-              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent)', letterSpacing: '0.05em', flexShrink: 0, marginTop: '2px' }}>
-                {item.step}
-              </span>
-              <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.65 }}>
-                {item.text}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        {user && (
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.6 }}>
-            Logged in as <strong style={{ color: 'var(--text)' }}>{user.email}</strong>. You'll be notified when applications open.
-          </p>
-        )}
-
-        <Link
-          to="/account"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '10px 20px',
-            borderRadius: '8px',
-            border: '1.5px solid var(--border)',
-            background: 'var(--surface)',
-            color: 'var(--text-muted)',
-            textDecoration: 'none',
-            fontSize: '0.875rem',
-            fontWeight: 500,
-            transition: 'border-color 0.2s, color 0.2s',
-          }}
-          onMouseEnter={(e) => {
-            (e.currentTarget as HTMLAnchorElement).style.borderColor = 'var(--accent)';
-            (e.currentTarget as HTMLAnchorElement).style.color = 'var(--accent)';
-          }}
-          onMouseLeave={(e) => {
-            (e.currentTarget as HTMLAnchorElement).style.borderColor = 'var(--border)';
-            (e.currentTarget as HTMLAnchorElement).style.color = 'var(--text-muted)';
-          }}
-        >
-          Back to Account
-        </Link>
       </div>
-    </div>
+    </main>
   );
 };
+
+type Status = SellerApplication['status'] | 'loading';
+
+function statusHeading(status: SellerApplication['status']): string {
+  if (status === 'pending') return 'Your application is being reviewed';
+  if (status === 'approved') return 'You’re approved to sell';
+  return 'Your application needs another try';
+}
+
+function statusMessage(status: SellerApplication['status']): string {
+  if (status === 'pending') return 'We’ll update your Bookify notifications when the review is complete.';
+  if (status === 'approved') return 'Your seller access is ready. Open your seller dashboard to get started.';
+  return 'We sent the review feedback to your dashboard notifications. You can review it there before reapplying.';
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+const StatusBadge: FC<{ status: Status }> = ({ status }) => (
+  <span className={`seller-app-status-badge seller-app-status-badge-${status}`}>
+    <span aria-hidden="true" />{status === 'loading' ? 'Loading' : status}
+  </span>
+);
+
+const StatusIcon: FC<{ status: SellerApplication['status'] }> = ({ status }) => (
+  <span className="seller-app-status-icon" aria-hidden="true">
+    {status === 'pending' ? <ClockIcon /> : status === 'approved' ? <CheckIcon /> : <InfoIcon />}
+  </span>
+);
+
+const BookIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 5.5v16M8 7h8M8 10h8" /></svg>;
+const ArrowIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
+const ShieldIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></svg>;
+const ClockIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>;
+const CheckIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>;
+const InfoIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>;
 
 export default SellerApplicationPage;

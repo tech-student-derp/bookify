@@ -160,6 +160,7 @@ const NotificationCenter: FC = () => {
                       <span className="user-notification-copy">
                         <strong>{item.title}</strong>
                         <small>{item.message}</small>
+                        {item.details && <span className="user-notification-detail"><span>Review feedback</span>{item.details}</span>}
                         <time dateTime={normalizedDate(item.occurred_at)}>{formatDate(item.occurred_at)}</time>
                       </span>
                     </button>
@@ -176,7 +177,7 @@ const NotificationCenter: FC = () => {
 };
 
 function notificationRoute(role: Role, section: string): string {
-  if (role === 'customer') return '/dashboard?tab=orders';
+  if (role === 'customer') return section === 'seller-application' ? '/seller-application' : '/dashboard?tab=orders';
   if (role === 'seller') {
     if (section === 'listings') return '/seller/listings';
     if (section === 'orders') return '/seller/orders';

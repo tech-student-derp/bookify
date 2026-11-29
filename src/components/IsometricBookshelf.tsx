@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback, Suspense, type FC } from 'react';
-import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, ContactShadows } from '@react-three/drei';
 import * as THREE from 'three';
 
@@ -39,43 +39,54 @@ const UprightBook: FC<UprightBookProps> = ({
   colorIndex,
   hasRibbon = false,
 }) => {
+  const palette = BOOK_PALETTES[colorIndex % BOOK_PALETTES.length];
   const groupRef = useRef<THREE.Group>(null);
+  const materialRef = useRef<THREE.MeshStandardMaterial>(null);
+  const targetColorRef = useRef(new THREE.Color(palette.cover));
   const [active, setActive] = useState(false);
   const pullRef = useRef(0);
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const palette = BOOK_PALETTES[colorIndex % BOOK_PALETTES.length];
+  const invalidate = useThree((state) => state.invalidate);
 
   useFrame((state, delta) => {
+    const animationDelta = Math.min(delta, 1 / 30);
     const target = active ? 0.36 : 0;
-    if (reducedMotion) pullRef.current = target;
-    else pullRef.current += (target - pullRef.current) * Math.min(1, delta * 10);
+    pullRef.current = THREE.MathUtils.damp(pullRef.current, target, 14, animationDelta);
+    const targetColor = targetColorRef.current.set(active ? palette.spine : palette.cover);
+    if (materialRef.current) {
+      materialRef.current.color.lerp(targetColor, 1 - Math.exp(-12 * animationDelta));
+    }
 
     if (groupRef.current) {
-      groupRef.current.position.set(
-        position[0],
-        position[1],
-        position[2] + pullRef.current,
-      );
+      groupRef.current.position.z = position[2] + pullRef.current;
     }
-    if (!reducedMotion && Math.abs(target - pullRef.current) > 0.001) state.invalidate();
+
+    const positionIsMoving = Math.abs(target - pullRef.current) > 0.001;
+    const currentColor = materialRef.current?.color;
+    const colorIsMoving = currentColor
+      && (Math.abs(currentColor.r - targetColor.r) > 0.001
+        || Math.abs(currentColor.g - targetColor.g) > 0.001
+        || Math.abs(currentColor.b - targetColor.b) > 0.001);
+    if (positionIsMoving || colorIsMoving) state.invalidate();
   });
 
   const handlePointerEnter = useCallback((e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
     if (e.pointerType === 'touch') return;
     setActive(true);
-  }, []);
+    invalidate();
+  }, [invalidate]);
 
   const handlePointerLeave = useCallback((e: ThreeEvent<PointerEvent>) => {
     if (e.pointerType === 'touch') return;
     setActive(false);
-  }, []);
+    invalidate();
+  }, [invalidate]);
 
   const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
     setActive((prev) => !prev);
-  }, []);
+    invalidate();
+  }, [invalidate]);
 
   return (
     <group
@@ -89,11 +100,7 @@ const UprightBook: FC<UprightBookProps> = ({
       {/* ── Main Hardcover Body ── */}
       <mesh castShadow receiveShadow>
         <boxGeometry args={[thickness, height, depth]} />
-        <meshStandardMaterial
-          color={active ? palette.spine : palette.cover}
-          roughness={0.4}
-          metalness={0.08}
-        />
+        <meshStandardMaterial ref={materialRef} color={palette.cover} roughness={0.4} metalness={0.08} />
       </mesh>
 
       {/* ── Paper Pages (Top Face Inset Strip - NO coplanar overlap) ── */}
@@ -161,49 +168,65 @@ const StackedBook: FC<StackedBookProps> = ({
   depth,
   colorIndex,
 }) => {
+  const palette = BOOK_PALETTES[colorIndex % BOOK_PALETTES.length];
   const groupRef = useRef<THREE.Group>(null);
+  const materialRef = useRef<THREE.MeshStandardMaterial>(null);
+  const targetColorRef = useRef(new THREE.Color(palette.cover));
   const [active, setActive] = useState(false);
   const pullRef = useRef(0);
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const palette = BOOK_PALETTES[colorIndex % BOOK_PALETTES.length];
+  const invalidate = useThree((state) => state.invalidate);
 
   useFrame((state, delta) => {
+    const animationDelta = Math.min(delta, 1 / 30);
     const target = active ? 0.34 : 0;
-    if (reducedMotion) pullRef.current = target;
-    else pullRef.current += (target - pullRef.current) * Math.min(1, delta * 10);
-    if (groupRef.current) {
-      groupRef.current.position.set(
-        position[0],
-        position[1],
-        position[2] + pullRef.current,
-      );
+    pullRef.current = THREE.MathUtils.damp(pullRef.current, target, 14, animationDelta);
+    const targetColor = targetColorRef.current.set(active ? palette.spine : palette.cover);
+    if (materialRef.current) {
+      materialRef.current.color.lerp(targetColor, 1 - Math.exp(-12 * animationDelta));
     }
-    if (!reducedMotion && Math.abs(target - pullRef.current) > 0.001) state.invalidate();
+    if (groupRef.current) {
+      groupRef.current.position.z = position[2] + pullRef.current;
+    }
+    const positionIsMoving = Math.abs(target - pullRef.current) > 0.001;
+    const currentColor = materialRef.current?.color;
+    const colorIsMoving = currentColor
+      && (Math.abs(currentColor.r - targetColor.r) > 0.001
+        || Math.abs(currentColor.g - targetColor.g) > 0.001
+        || Math.abs(currentColor.b - targetColor.b) > 0.001);
+    if (positionIsMoving || colorIsMoving) state.invalidate();
   });
+
+  const handlePointerEnter = useCallback((e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    if (e.pointerType === 'touch') return;
+    setActive(true);
+    invalidate();
+  }, [invalidate]);
+
+  const handlePointerLeave = useCallback((e: ThreeEvent<PointerEvent>) => {
+    if (e.pointerType === 'touch') return;
+    setActive(false);
+    invalidate();
+  }, [invalidate]);
+
+  const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    setActive((prev) => !prev);
+    invalidate();
+  }, [invalidate]);
 
   return (
     <group
       ref={groupRef}
       position={position}
-      onPointerEnter={(e) => {
-        e.stopPropagation();
-        if (e.pointerType === 'touch') return;
-        setActive(true);
-      }}
-      onPointerLeave={(e) => { if (e.pointerType !== 'touch') setActive(false); }}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        setActive((prev) => !prev);
-      }}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onPointerDown={handlePointerDown}
     >
       {/* Cover */}
       <mesh castShadow receiveShadow>
         <boxGeometry args={[width, thickness, depth]} />
-        <meshStandardMaterial
-          color={active ? palette.spine : palette.cover}
-          roughness={0.45}
-        />
+        <meshStandardMaterial ref={materialRef} color={palette.cover} roughness={0.45} />
       </mesh>
 
       {/* Pages exposed at front (Recessed by 0.01 inside cover lip - NO Z-fighting) */}
@@ -347,6 +370,7 @@ const IsometricBookshelf: FC = () => {
 
   return (
     <div
+      className="bookshelf-stage"
       style={{
         width: '100%',
         maxWidth: '520px',
@@ -385,6 +409,7 @@ const IsometricBookshelf: FC = () => {
             maxPolarAngle={Math.PI / 2.1}
             minAzimuthAngle={-Math.PI / 3.5}
             maxAzimuthAngle={Math.PI / 3.5}
+            enableDamping
             dampingFactor={0.06}
             makeDefault
           />

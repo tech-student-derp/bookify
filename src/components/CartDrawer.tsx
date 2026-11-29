@@ -177,7 +177,10 @@ const CartDrawer: FC<CartDrawerProps> = ({ isOpen, onClose }) => {
                       <div><span>Eligible items</span><strong>{cart.items.filter((item) => item.eligible).reduce((sum, item) => sum + item.quantity, 0)}</strong></div>
                       <div className="cart-grand-total"><span>Subtotal</span><strong>{money.format(cart.subtotal)}</strong></div>
                       {cart.items.some((item) => !item.eligible) && <p className="cart-item-warning">Unavailable items are excluded from this subtotal.</p>}
-                      <p className="cart-summary-note">Cart items do not reserve inventory. Checkout is not available yet.</p>
+                      <p className="cart-summary-note">Cart items do not reserve inventory. Stock and prices are checked again when your order is placed.</p>
+                      {cart.items.length > 0 && cart.items.every((item) => item.eligible)
+                        ? <Link className="cart-checkout-button" to="/checkout" onClick={close}>Continue to checkout <span aria-hidden="true">→</span></Link>
+                        : <p className="cart-checkout-disabled" role="status">Remove unavailable books to continue to checkout.</p>}
                       <Link className="cart-drawer-continue" to="/books" onClick={close}>Continue browsing</Link>
                     </aside>
                   </>

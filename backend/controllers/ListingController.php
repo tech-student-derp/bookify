@@ -11,6 +11,7 @@ require_once __DIR__ . '/../utils/audit.php';
 require_once __DIR__ . '/../utils/private_listing_files.php';
 require_once __DIR__ . '/../utils/listing_media.php';
 require_once __DIR__ . '/../utils/listing_taxonomy.php';
+require_once __DIR__ . '/../utils/fulfillment_locations.php';
 require_once __DIR__ . '/../middleware/auth.php';
 
 set_exception_handler(static function (Throwable $e): void {
@@ -131,12 +132,17 @@ function listSellerListings(PDO $db, int $sellerId): never {
     $count->execute();
     $total = (int) $count->fetchColumn();
 
+    $fulfillmentFields = fulfillmentLocationSchemaReady($db)
+        ? ", fulfillment_location_id, (SELECT fl.label FROM fulfillment_locations fl
+             WHERE fl.id = book_listings.fulfillment_location_id AND fl.owner_type = 'seller'
+               AND fl.seller_id = book_listings.seller_id) AS fulfillment_location_label"
+        : ', NULL AS fulfillment_location_id, NULL AS fulfillment_location_label';
     $stmt = $db->prepare(
         "SELECT id, title, author, publisher, description, cover_image_path, category, language, isbn, price,
                 `condition`, `format`, stock_quantity, availability, listing_status,
                 publication_status, moderation_reason, archived_at, submitted_at, created_at, updated_at,
                 ebook_file_path,
-                ebook_file_format, (ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed
+                ebook_file_format, (ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed{$fulfillmentFields}
          FROM book_listings WHERE {$whereSql}
          ORDER BY updated_at DESC, id DESC LIMIT :limit OFFSET :offset"
     );
@@ -157,12 +163,17 @@ function listSellerListings(PDO $db, int $sellerId): never {
 
 function getSellerListing(PDO $db, int $sellerId): never {
     $id = listingId($_GET['id'] ?? null);
+    $fulfillmentFields = fulfillmentLocationSchemaReady($db)
+        ? ", fulfillment_location_id, (SELECT fl.label FROM fulfillment_locations fl
+             WHERE fl.id = book_listings.fulfillment_location_id AND fl.owner_type = 'seller'
+               AND fl.seller_id = book_listings.seller_id) AS fulfillment_location_label"
+        : ', NULL AS fulfillment_location_id, NULL AS fulfillment_location_label';
     $stmt = $db->prepare(
         "SELECT id, title, author, publisher, description, cover_image_path, category, language, isbn, price,
                 `condition`, `format`, stock_quantity, availability, listing_status,
                 publication_status, moderation_reason, archived_at, submitted_at,
                 ebook_file_path,
-                ebook_file_format, (ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed
+                ebook_file_format, (ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed{$fulfillmentFields}
          FROM book_listings WHERE id = ? AND seller_id = ? AND source = 'seller' LIMIT 1"
     );
     $stmt->execute([$id, $sellerId]);
@@ -206,6 +217,7 @@ function saveSellerListing(PDO $db, int $sellerId, ?int $id): never {
     $previewUploads = validateListingImageUploads('interior_previews', 6);
     $ebookUpload = validatePrivateEbookUpload();
     $existingEbook = $current['ebook_file_path'] ?? null;
+    $hasFulfillmentSchema = fulfillmentLocationSchemaReady($db);
     if ($intent === 'submit' && $values['format'] === 'E-book') {
         if (!$values['ebook_rights_confirmed']) errorResponse('Confirm that you have the rights to distribute this e-book before submitting.', 422, ['errors' => ['ebook_rights_confirmed' => 'Confirmation is required.']]);
         if ($ebookUpload === null && !privateListingEbookExists($existingEbook)) {
@@ -219,6 +231,7 @@ function saveSellerListing(PDO $db, int $sellerId, ?int $id): never {
     $newCover = null;
     $db->beginTransaction();
     try {
+        $fulfillmentLocationId = null;
         if ($id !== null) {
             $current = ownedListing($db, $id, $sellerId, true);
             if ($current['archived_at'] !== null || $current['listing_status'] === 'suspended') {
@@ -226,6 +239,15 @@ function saveSellerListing(PDO $db, int $sellerId, ?int $id): never {
                 errorResponse('This listing can no longer be edited.', 409);
             }
             $existingEbook = $current['ebook_file_path'];
+        }
+        if ($hasFulfillmentSchema) {
+            $currentLocationId = isset($current['fulfillment_location_id']) && $current['fulfillment_location_id'] !== null
+                ? (int) $current['fulfillment_location_id']
+                : null;
+            $fulfillmentLocationId = resolveListingFulfillmentLocation(
+                $db, 'seller', $sellerId, $values['format'], $body['fulfillment_location_id'] ?? null,
+                $currentLocationId, $intent, $id === null
+            );
         }
 
         foreach ($coverUploads as $upload) $newCover = storeListingImage($upload);
@@ -256,39 +278,48 @@ function saveSellerListing(PDO $db, int $sellerId, ?int $id): never {
         $availability = $values['format'] === 'E-book' || $values['stock_quantity'] > 0 ? 'available' : 'unavailable';
 
         if ($id === null) {
+            $fulfillmentColumn = $hasFulfillmentSchema ? ', fulfillment_location_id' : '';
+            $fulfillmentValue = $hasFulfillmentSchema ? ', ?' : '';
             $stmt = $db->prepare(
                 "INSERT INTO book_listings
                  (title, author, publisher, description, cover_image_path, ebook_file_path, ebook_file_format,
                   ebook_authorized_at, category, language, isbn, price, `condition`, `format`, `source`, seller_id,
-                  created_by, listing_status, publication_status, availability, stock_quantity, submitted_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, IF(? = 1, NOW(), NULL), ?, ?, ?, ?, ?, ?, 'seller', ?, ?, ?, 'draft', ?, ?, IF(? = 1, NOW(), NULL))"
+                  created_by, listing_status, publication_status, availability, stock_quantity, submitted_at{$fulfillmentColumn})
+                 VALUES (?, ?, ?, ?, ?, ?, ?, IF(? = 1, NOW(), NULL), ?, ?, ?, ?, ?, ?, 'seller', ?, ?, ?, 'draft', ?, ?, IF(? = 1, NOW(), NULL){$fulfillmentValue})"
             );
-            $stmt->execute([
+            $insertParams = [
                 $values['title'], $values['author'], $values['publisher'], $values['description'], $cover,
                 $ebookKey, $ebookFormat, $values['ebook_rights_confirmed'] && $values['format'] === 'E-book' ? 1 : 0,
                 $values['category'], $values['language'], $values['isbn'], $values['price'], $values['condition'],
                 $values['format'], $sellerId, $sellerId, $status, $availability, $values['stock_quantity'],
                 $intent === 'submit' ? 1 : 0,
-            ]);
+            ];
+            if ($hasFulfillmentSchema) $insertParams[] = $fulfillmentLocationId;
+            $stmt->execute($insertParams);
             $id = (int) $db->lastInsertId();
         } else {
+            $fulfillmentSet = $hasFulfillmentSchema ? ', fulfillment_location_id = ?' : '';
             $stmt = $db->prepare(
                 "UPDATE book_listings SET title = ?, author = ?, publisher = ?, description = ?, cover_image_path = ?,
                  ebook_file_path = ?, ebook_file_format = ?, ebook_authorized_at = IF(? = 1, NOW(), NULL), category = ?, language = ?, isbn = ?,
-                 price = ?, `condition` = ?, `format` = ?, stock_quantity = ?, availability = ?, listing_status = ?,
+                 price = ?, `condition` = ?, `format` = ?, stock_quantity = ?, availability = ?, listing_status = ?{$fulfillmentSet},
                  publication_status = 'draft', submitted_at = IF(? = 1, NOW(), submitted_at),
                  moderation_reason = IF(? = 1, NULL, moderation_reason), reviewed_by = IF(? = 1, NULL, reviewed_by),
                  reviewed_at = IF(? = 1, NULL, reviewed_at)
                  WHERE id = ? AND seller_id = ? AND `source` = 'seller' AND archived_at IS NULL AND listing_status <> 'suspended'")
             ;
-            $stmt->execute([
+            $updateParams = [
                 $values['title'], $values['author'], $values['publisher'], $values['description'], $cover,
                 $ebookKey, $ebookFormat, $values['format'] === 'E-book' && $values['ebook_rights_confirmed'] ? 1 : 0,
                 $values['category'], $values['language'], $values['isbn'],
                 $values['price'], $values['condition'], $values['format'], $values['stock_quantity'], $availability,
-                $status, $intent === 'submit' ? 1 : 0, $intent === 'submit' ? 1 : 0, $intent === 'submit' ? 1 : 0,
+                $status,
+            ];
+            if ($hasFulfillmentSchema) $updateParams[] = $fulfillmentLocationId;
+            array_push($updateParams, $intent === 'submit' ? 1 : 0, $intent === 'submit' ? 1 : 0, $intent === 'submit' ? 1 : 0,
                 $intent === 'submit' ? 1 : 0, $id, $sellerId,
-            ]);
+            );
+            $stmt->execute($updateParams);
             if ($stmt->rowCount() !== 1) throw new RuntimeException('The listing could not be updated.');
         }
 
@@ -527,8 +558,9 @@ function listingId(mixed $value): int {
 }
 
 function ownedListing(PDO $db, int $id, int $sellerId, bool $lock = false): array {
+    $locationField = fulfillmentLocationSchemaReady($db) ? ', fulfillment_location_id' : '';
     $stmt = $db->prepare(
-        "SELECT id, cover_image_path, ebook_file_path, ebook_file_format, format, archived_at, listing_status, publication_status, stock_quantity
+        "SELECT id, cover_image_path, ebook_file_path, ebook_file_format, format, archived_at, listing_status, publication_status, stock_quantity{$locationField}
          FROM book_listings WHERE id = ? AND seller_id = ? AND `source` = 'seller' LIMIT 1" . ($lock ? ' FOR UPDATE' : '')
     );
     $stmt->execute([$id, $sellerId]);

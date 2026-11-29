@@ -11,6 +11,8 @@ export interface ListingMedia { id: number; media_type: 'back_cover' | 'addition
 
 export interface SellerListing {
   id: number;
+  fulfillment_location_id?: number | null;
+  fulfillment_location_label?: string | null;
   title: string;
   author: string;
   publisher: string | null;
@@ -50,6 +52,7 @@ export interface ListingInput {
   price: string;
   condition: BookCondition;
   format: BookFormat;
+  fulfillment_location_id?: string;
   stock_quantity: string;
   cover_image?: File | null;
   back_cover?: File | null;
@@ -93,6 +96,7 @@ export function listingFormData(input: ListingInput, intent: 'draft' | 'submit',
   form.append('price', input.price);
   form.append('condition', input.condition);
   form.append('format', input.format);
+  if (input.fulfillment_location_id) form.append('fulfillment_location_id', input.fulfillment_location_id);
   form.append('stock_quantity', input.stock_quantity);
   form.append('ebook_rights_confirmed', input.ebook_rights_confirmed ? '1' : '0');
   if (input.cover_image) form.append('cover_image', input.cover_image);

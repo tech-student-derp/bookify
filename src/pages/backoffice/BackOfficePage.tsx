@@ -6,6 +6,7 @@ import { ListingsManagement, SellerManagement, StaffManagement, UsersManagement 
 import { DeliveriesManagement, OrdersManagement, RefundsManagement } from './OperationsSections';
 import NotificationCenter from '../../components/NotificationCenter';
 import { ActivityFeed, AuditLogManagement, ReportsManagement, SettingsManagement } from './Phase4Sections';
+import FulfillmentLocationsManagement from './FulfillmentLocationsManagement';
 
 type Audience = 'admin' | 'staff';
 
@@ -15,6 +16,7 @@ const adminNav = [
   { label: 'Staff', path: 'staff', icon: 'user', available: true },
   { label: 'Sellers', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
+  { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
   { label: 'Refunds', path: 'refunds', icon: 'refund', available: true },
@@ -27,6 +29,7 @@ const staffNav = [
   { label: 'Overview', path: '', icon: 'grid', available: true },
   { label: 'Seller applications', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
+  { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
   { label: 'Refunds', path: 'refunds', icon: 'refund', available: true },
@@ -40,6 +43,7 @@ const BackOfficeNavIcon: FC<{ kind: string }> = ({ kind }) => {
     user: <><circle cx="12" cy="8" r="3.3" /><path d="M5 20v-1a7 7 0 0 1 14 0v1z" /></>,
     store: <><path d="M4 10v10h16V10M3 10l2-6h14l2 6M3 10a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2 2 0 0 0 4 0M9 20v-5h6v5" /></>,
     book: <><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v18H7.5A2.5 2.5 0 0 0 5 22zM5 4.5v15A2.5 2.5 0 0 1 7.5 17H20M9 6h7M9 10h7" /></>,
+    pin: <><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
     bag: <><path d="M4 8h16l1 13H3L4 8zM9 8V6a3 3 0 0 1 6 0v2" /></>,
     truck: <><path d="M2.5 5h12v12h-12zM14.5 9h4l3 3v5h-7z" /><circle cx="7" cy="19" r="1.8" /><circle cx="18" cy="19" r="1.8" /></>,
     refund: <><path d="M4 8V3m0 0h5M4 3l3.5 3.5A8 8 0 1 1 4 12" /><path d="M12 8v4l3 2" /></>,
@@ -146,7 +150,7 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
               <section className="bo-panel"><header><div><h2>Workspace status</h2><p>Data sources connected to this workspace</p></div></header><div className="bo-module-list"><ModuleStatus label="Accounts" status="Connected" connected /><ModuleStatus label="Seller applications" status="Connected" connected /><ModuleStatus label="Book listings" status={overview?.available_modules?.includes('listings') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('listings')} /><ModuleStatus label="Orders & delivery" status={overview?.available_modules?.includes('orders') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('orders')} /><ModuleStatus label="Refunds" status={overview?.available_modules?.includes('refunds') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('refunds')} /><ModuleStatus label="Notifications" status="Unavailable" /></div></section>
             </div>
             <section className="bo-panel bo-quick-panel"><header><div><h2>Quick actions</h2><p>Frequently used back-office tasks</p></div></header><div className="bo-quick-actions">{isAdmin && <Link to="/admin/staff" className="bo-quick-link"><span><BackOfficeNavIcon kind="plus" /></span><span>Create a staff account<small>Administrator access required</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link>}<Link to={`${basePath}/sellers`} className="bo-quick-link"><span><BackOfficeNavIcon kind="store" /></span><span>Review seller applications<small>Applications needing review</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link><Link to={`${basePath}/listings`} className="bo-quick-link"><span><BackOfficeNavIcon kind="book" /></span><span>Moderate listings<small>Review and publish books</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link></div></section>
-          </> : section === 'users' && isAdmin ? <UsersManagement /> : section === 'staff' && isAdmin ? <StaffManagement /> : section === 'sellers' ? <SellerManagement canReviewDecisions={isAdmin} /> : section === 'listings' ? <ListingsManagement /> : section === 'orders' ? <OrdersManagement /> : section === 'deliveries' ? <DeliveriesManagement /> : section === 'refunds' ? <RefundsManagement /> : section === 'reports' && isAdmin ? <ReportsManagement /> : section === 'audit' && isAdmin ? <AuditLogManagement /> : section === 'settings' ? <SettingsManagement /> : <section className="bo-panel bo-module-placeholder"><span className="bo-eyebrow">{title.toUpperCase()}</span><h1>{title}</h1><p>This area is not available because the required operational workflow and database records have not been implemented.</p><Link to={basePath} className="bo-primary-link">Back to overview →</Link></section>}
+          </> : section === 'users' && isAdmin ? <UsersManagement /> : section === 'staff' && isAdmin ? <StaffManagement /> : section === 'sellers' ? <SellerManagement canReviewDecisions={isAdmin} /> : section === 'listings' ? <ListingsManagement /> : section === 'fulfillment-locations' ? <FulfillmentLocationsManagement canManage={isAdmin} /> : section === 'orders' ? <OrdersManagement /> : section === 'deliveries' ? <DeliveriesManagement /> : section === 'refunds' ? <RefundsManagement /> : section === 'reports' && isAdmin ? <ReportsManagement /> : section === 'audit' && isAdmin ? <AuditLogManagement /> : section === 'settings' ? <SettingsManagement /> : <section className="bo-panel bo-module-placeholder"><span className="bo-eyebrow">{title.toUpperCase()}</span><h1>{title}</h1><p>This area is not available because the required operational workflow and database records have not been implemented.</p><Link to={basePath} className="bo-primary-link">Back to overview →</Link></section>}
         </main>
       </div>
     </div>

@@ -1,178 +1,148 @@
-import { useState, type FC } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
+import { Link } from 'react-router-dom';
+import { getCustomerOrder, listCustomerOrders, type CustomerOrder } from '../../../services/checkoutApi';
+import './OrdersTab.css';
 
-type OrderStatus = 'all' | 'pending' | 'processing' | 'completed' | 'cancelled';
+type OrderFilter = 'all' | 'awaiting' | 'in_progress' | 'delivered' | 'cancelled';
+const filters: { id: OrderFilter; label: string }[] = [
+  { id: 'all', label: 'All orders' },
+  { id: 'awaiting', label: 'Awaiting seller' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'delivered', label: 'Delivered' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
+const money = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 
 export const OrdersTab: FC = () => {
-  const [activeFilter, setActiveFilter] = useState<OrderStatus>('all');
+  const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [activeFilter, setActiveFilter] = useState<OrderFilter>('all');
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
-  const filters: { id: OrderStatus; label: string; count: number }[] = [
-    { id: 'all', label: 'All Orders', count: 0 },
-    { id: 'pending', label: 'Pending', count: 0 },
-    { id: 'processing', label: 'Processing', count: 0 },
-    { id: 'completed', label: 'Completed', count: 0 },
-    { id: 'cancelled', label: 'Cancelled', count: 0 },
-  ];
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try { setOrders((await listCustomerOrders()).orders); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Your orders could not be loaded.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    listCustomerOrders().then((result) => { if (active) setOrders(result.orders); })
+      .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : 'Your orders could not be loaded.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const visibleOrders = useMemo(() => orders.filter((order) => {
+    if (activeFilter === 'all') return true;
+    if (activeFilter === 'awaiting') return ['pending', 'awaiting_seller_confirmation'].includes(order.status);
+    if (activeFilter === 'in_progress') return ['confirmed', 'processing', 'ready_for_dispatch', 'out_for_delivery'].includes(order.status);
+    return order.status === activeFilter;
+  }), [activeFilter, orders]);
+
+  const openDetails = async (id: number) => {
+    if (selectedId === id) { setSelectedId(null); setSelectedOrder(null); return; }
+    setSelectedId(id);
+    setDetailLoading(true);
+    try { setSelectedOrder((await getCustomerOrder(id)).order); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Order details could not be loaded.'); }
+    finally { setDetailLoading(false); }
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Header */}
-      <div>
-        <span
-          style={{
-            fontSize: '0.72rem',
-            fontWeight: 600,
-            letterSpacing: '0.12em',
-            textTransform: 'uppercase',
-            color: 'var(--accent)',
-            display: 'block',
-            marginBottom: '6px',
-          }}
-        >
-          Purchases & Deliveries
-        </span>
-        <h1
-          style={{
-            fontSize: 'clamp(1.3rem, 2.5vw, 1.75rem)',
-            fontWeight: 700,
-            letterSpacing: '-0.03em',
-            color: 'var(--text-heading)',
-            margin: '0 0 6px',
-          }}
-        >
-          My Orders
-        </h1>
-        <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.6 }}>
-          Track book shipments, review past purchases, and inspect order receipts.
-        </p>
+    <div className="customer-orders">
+      <header className="customer-orders-heading">
+        <div>
+          <span>Purchases &amp; deliveries</span>
+          <h1>My orders</h1>
+          <p>Review your receipts, payment status, and delivery progress.</p>
+        </div>
+        <button type="button" onClick={() => void refresh()} disabled={loading} aria-label="Refresh orders"><RefreshIcon /> Refresh</button>
+      </header>
+
+      <div className="customer-order-filters" role="tablist" aria-label="Filter orders">
+        {filters.map((filter) => (
+          <button key={filter.id} type="button" role="tab" aria-selected={activeFilter === filter.id} className={activeFilter === filter.id ? 'is-active' : ''} onClick={() => setActiveFilter(filter.id)}>
+            {filter.label}<span>{filterCount(filter.id, orders)}</span>
+          </button>
+        ))}
       </div>
 
-      {/* Filter Tabs */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '8px',
-          borderBottom: '1px solid var(--border)',
-          paddingBottom: '12px',
-          overflowX: 'auto',
-        }}
-      >
-        {filters.map((f) => {
-          const isActive = activeFilter === f.id;
-          return (
-            <button
-              key={f.id}
-              onClick={() => setActiveFilter(f.id)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 14px',
-                borderRadius: '8px',
-                border: 'none',
-                background: isActive ? 'var(--surface)' : 'transparent',
-                color: isActive ? 'var(--text-heading)' : 'var(--text-muted)',
-                fontWeight: isActive ? 600 : 500,
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                fontFamily: "'Geist Mono', monospace",
-                boxShadow: isActive ? 'var(--shadow-sm)' : 'none',
-                outline: isActive ? '1px solid var(--border)' : 'none',
-                transition: 'all 0.15s',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {f.label}
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  padding: '1px 6px',
-                  borderRadius: '999px',
-                  background: isActive ? 'color-mix(in oklch, var(--surface) 80%, var(--accent) 20%)' : 'var(--bg-secondary)',
-                  color: isActive ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                {f.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Orders Container (Empty State) */}
-      <div
-        style={{
-          borderRadius: '12px',
-          border: '1px solid var(--border)',
-          background: 'var(--surface)',
-          padding: '64px 24px',
-          textAlign: 'center',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '14px',
-        }}
-      >
-        <div
-          style={{
-            width: '60px',
-            height: '60px',
-            borderRadius: '50%',
-            background: 'var(--bg-secondary)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--text-muted)',
-          }}
-        >
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <path d="M16 10a4 4 0 0 1-8 0" />
-          </svg>
-        </div>
-
-        <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-heading)', margin: 0 }}>
-          {activeFilter === 'all' ? 'No orders placed yet' : `No ${activeFilter} orders found`}
-        </h3>
-
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0, maxWidth: '440px', lineHeight: 1.65 }}>
-          When you order books on Bookify, your transaction details, live courier tracking, order receipt, and seller notes will appear here.
-        </p>
-
-        <div style={{ marginTop: '12px', display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <a
-            href="/#explore"
-            style={{
-              padding: '10px 20px',
-              borderRadius: '8px',
-              background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))',
-              color: 'white',
-              fontSize: '0.85rem',
-              fontWeight: 600,
-              textDecoration: 'none',
-              letterSpacing: '0.01em',
-            }}
-          >
-            Browse Bookshelf &rarr;
-          </a>
-        </div>
-
-        {/* Backend status note */}
-        <div
-          style={{
-            marginTop: '28px',
-            padding: '10px 16px',
-            borderRadius: '6px',
-            border: '1px dashed var(--border)',
-            background: 'var(--bg-secondary)',
-            fontSize: '0.75rem',
-            color: 'var(--text-muted)',
-            maxWidth: '520px',
-          }}
-        >
-          <strong>System Note:</strong> The order placement and checkout database tables are pending backend migration. No mock transactions are displayed.
-        </div>
-      </div>
+      {error && <div className="customer-order-error" role="alert">{error}</div>}
+      {loading ? <div className="customer-order-state" role="status">Loading your orders…</div>
+        : !orders.length ? (
+          <section className="customer-order-empty">
+            <span><BookIcon /></span>
+            <h2>No orders yet</h2>
+            <p>Your Bookify purchases and order updates will appear here.</p>
+            <Link to="/books">Browse books <ArrowIcon /></Link>
+          </section>
+        ) : !visibleOrders.length ? (
+          <div className="customer-order-state">No {filters.find((filter) => filter.id === activeFilter)?.label.toLowerCase()} right now.</div>
+        ) : (
+          <div className="customer-order-list">
+            {visibleOrders.map((order) => (
+              <article key={order.id} className="customer-order-card">
+                <header className="customer-order-card-heading">
+                  <div><span>ORDER REFERENCE</span><h2>#{order.id}</h2></div>
+                  <span className={`customer-order-status status-${order.status}`}><i />{statusLabel(order.status)}</span>
+                  <time dateTime={normalizeDate(order.created_at)}>{formatDate(order.created_at)}</time>
+                </header>
+                <div className="customer-order-items">
+                  {order.items.map((item, index) => (
+                    <div className="customer-order-item" key={item.id ?? `${order.id}-${index}`}>
+                      <span className="customer-order-item-icon"><BookIcon /></span>
+                      <div><strong>{item.title_snapshot}</strong><small>{item.author_snapshot} · {item.seller_name} · Qty {item.quantity}</small>
+                        {item.fulfillment_status === 'declined' && <small className="customer-order-item-note">Unavailable{item.fulfillment_note ? `: ${item.fulfillment_note}` : ''}</small>}
+                      </div>
+                      <strong>{money.format(Number(item.unit_price) * item.quantity)}</strong>
+                    </div>
+                  ))}
+                </div>
+                <footer className="customer-order-card-footer">
+                  <div><span>{order.payment_method ? statusLabel(order.payment_method) : 'Payment not recorded'}</span><small>Payment {order.payment_status ? statusLabel(order.payment_status) : 'not recorded'}</small></div>
+                  <strong>{money.format(Number(order.total))}</strong>
+                  <button type="button" aria-expanded={selectedId === order.id} onClick={() => void openDetails(order.id)}>{selectedId === order.id ? 'Hide details' : 'Order details'}<ChevronIcon /></button>
+                </footer>
+                {selectedId === order.id && (
+                  <section className="customer-order-detail" aria-label={`Details for order ${order.id}`}>
+                    {detailLoading && !selectedOrder ? <p role="status">Loading order details…</p> : selectedOrder?.id === order.id ? <>
+                      <div><span>Payment method</span><strong>{selectedOrder.payment_method ? statusLabel(selectedOrder.payment_method) : 'Not recorded'}</strong></div>
+                      <div><span>Payment status</span><strong>{selectedOrder.payment_status ? statusLabel(selectedOrder.payment_status) : 'Not recorded'}</strong></div>
+                      <div><span>Books subtotal</span><strong>{money.format(Number(selectedOrder.subtotal))}</strong></div>
+                      <div><span>Delivery fee</span><strong>{money.format(Number(selectedOrder.delivery_fee))}</strong></div>
+                      <div className="customer-order-address"><span>Deliver to</span><strong>{selectedOrder.recipient_name}<br />{selectedOrder.recipient_phone}<br />{selectedOrder.address_line}, {selectedOrder.barangay}, {selectedOrder.city}, {selectedOrder.province}, {selectedOrder.region}{selectedOrder.postal_code ? ` ${selectedOrder.postal_code}` : ''}</strong></div>
+                    </> : null}
+                  </section>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
     </div>
   );
 };
+
+function filterCount(filter: OrderFilter, orders: CustomerOrder[]): number {
+  if (filter === 'all') return orders.length;
+  if (filter === 'awaiting') return orders.filter((order) => ['pending', 'awaiting_seller_confirmation'].includes(order.status)).length;
+  if (filter === 'in_progress') return orders.filter((order) => ['confirmed', 'processing', 'ready_for_dispatch', 'out_for_delivery'].includes(order.status)).length;
+  return orders.filter((order) => order.status === filter).length;
+}
+
+function statusLabel(value: string): string { return value.replaceAll('_', ' '); }
+function normalizeDate(value: string): string { return value.includes('T') ? value : value.replace(' ', 'T') + 'Z'; }
+function formatDate(value: string): string {
+  const date = new Date(normalizeDate(value));
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+const BookIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 5.5v16M8 7h8M8 10h8" /></svg>;
+const ArrowIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
+const ChevronIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>;
+const RefreshIcon: FC = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3" /></svg>;

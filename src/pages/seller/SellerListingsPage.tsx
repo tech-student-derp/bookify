@@ -16,11 +16,12 @@ import {
 import { BOOK_CATEGORIES, BOOK_LANGUAGES, OTHER_TAXONOMY_VALUE, isCustomTaxonomyValue, taxonomySelectValue } from '../../data/listingTaxonomy';
 import { MarketplaceProductDetail } from '../../components/MarketplaceProductDetail';
 import { buildSellerListingPreview } from '../../utils/sellerListingPreview';
+import { listSellerLocationOptions, locationErrorMessage, type FulfillmentLocation } from '../../services/fulfillmentLocationApi';
 
 const EMPTY_FORM: ListingInput = {
   title: '', author: '', publisher: '', description: '', category: '', category_is_custom: false, language: '', language_is_custom: false, isbn: '', price: '',
   condition: 'New', format: 'Physical', stock_quantity: '1', cover_image: null, back_cover: null,
-  additional_images: [], interior_previews: [], ebook_file: null, ebook_rights_confirmed: false,
+  additional_images: [], interior_previews: [], ebook_file: null, ebook_rights_confirmed: false, fulfillment_location_id: '',
 };
 const PAGE_SIZE = 9;
 
@@ -180,6 +181,7 @@ const ListingCard: FC<{ listing: SellerListing; onEdit: () => void; onArchive: (
           <p className="mt-1 truncate text-xs text-[var(--text-muted)]">{listing.author}</p>
           <p className="mt-2 text-sm font-bold text-[var(--accent)]">₱{Number(listing.price).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
           <p className="mt-1 text-xs text-[var(--text-muted)]">{listing.format === 'Physical' ? `${listing.condition} · ` : ''}{listing.category || 'Category not set'}</p>
+          {listing.format === 'Physical' && <p className={`mt-2 text-xs ${listing.fulfillment_location_id ? 'text-[var(--text-muted)]' : 'font-semibold text-amber-700 dark:text-amber-300'}`}>{listing.fulfillment_location_id ? `Pickup location: ${listing.fulfillment_location_label || `Location #${listing.fulfillment_location_id}`}` : 'Unassigned pickup location'}</p>}
         </div>
       </div>
       {listing.moderation_reason && (status === 'rejected' || status === 'needs_revision') && <p className="mx-4 mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"><strong>Staff feedback:</strong> {listing.moderation_reason}</p>}
@@ -215,6 +217,7 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
     isbn: listing.isbn ?? '', price: listing.price ? String(listing.price) : '',
     condition: listing.condition, format: listing.format, stock_quantity: String(listing.stock_quantity), cover_image: null,
     back_cover: null, additional_images: [], interior_previews: [], ebook_file: null, ebook_rights_confirmed: false,
+    fulfillment_location_id: listing.fulfillment_location_id ? String(listing.fulfillment_location_id) : '',
   } : { ...EMPTY_FORM });
   const [step, setStep] = useState<'edit' | 'preview'>('edit');
   const [preview, setPreview] = useState(listing?.cover_image_path ?? '');
@@ -222,12 +225,23 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [fulfillmentLocations, setFulfillmentLocations] = useState<FulfillmentLocation[]>([]);
+  const [locationLookupReady, setLocationLookupReady] = useState(false);
+  const [locationLookupError, setLocationLookupError] = useState('');
   const previewObjectUrl = useRef<string | null>(null);
   const activeLocalObjectUrls = useRef<Set<string>>(new Set());
   useEffect(() => () => { if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current); }, []);
   useEffect(() => () => {
     for (const url of activeLocalObjectUrls.current) URL.revokeObjectURL(url);
   }, []);
+  useEffect(() => {
+    if (form.format !== 'Physical') return;
+    let alive = true;
+    listSellerLocationOptions()
+      .then((rows) => { if (alive) { setFulfillmentLocations(rows); setLocationLookupReady(true); setLocationLookupError(''); } })
+      .catch((cause: unknown) => { if (alive) { setLocationLookupReady(false); setLocationLookupError(locationErrorMessage(cause, 'Pickup locations are unavailable.')); } });
+    return () => { alive = false; };
+  }, [form.format]);
   useEffect(() => {
     const activeUrls = new Set(localMediaPreviews.map((image) => image.file_path));
     for (const previousUrl of activeLocalObjectUrls.current) {
@@ -303,6 +317,12 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
 
   const validate = (intent: 'draft' | 'submit'): boolean => {
     const errors: Record<string, string> = {};
+    const activeFulfillmentLocations = fulfillmentLocations.filter((location) => location.status === 'active' && location.locality_is_active !== false);
+    const selectedFulfillmentLocation = fulfillmentLocations.find((location) => String(location.id) === form.fulfillment_location_id);
+    const preservingExistingDraft = Boolean(listing && intent === 'draft' && (
+      (!listing.fulfillment_location_id && !form.fulfillment_location_id)
+      || (listing.fulfillment_location_id && Number(form.fulfillment_location_id) === listing.fulfillment_location_id && (selectedFulfillmentLocation?.status === 'inactive' || selectedFulfillmentLocation?.locality_is_active === false))
+    ));
     if (intent === 'submit') {
       if (!form.title.trim()) errors.title = 'Book title is required.';
       if (!form.author.trim()) errors.author = 'Author is required.';
@@ -311,6 +331,11 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
       if (form.format === 'Physical' && (!/^\d+$/.test(form.stock_quantity) || Number(form.stock_quantity) < 1 || Number(form.stock_quantity) > 2147483647)) errors.stock_quantity = 'Enter at least one physical copy.';
       if (form.format === 'E-book' && !form.ebook_file && !listing?.has_ebook_file) errors.ebook_file = 'Upload the digital book file before submitting.';
       if (form.format === 'E-book' && !form.ebook_rights_confirmed) errors.ebook_rights_confirmed = 'Confirm that you are authorized to distribute this e-book.';
+    }
+    if (form.format === 'Physical' && locationLookupReady && !preservingExistingDraft) {
+      if (!form.fulfillment_location_id) errors.fulfillment_location_id = 'Choose an active pickup location for this physical listing.';
+      else if (!selectedFulfillmentLocation || selectedFulfillmentLocation.status !== 'active' || selectedFulfillmentLocation.locality_is_active === false) errors.fulfillment_location_id = 'Choose an active pickup location with a current reviewed locality.';
+      if (activeFulfillmentLocations.length === 0) errors.fulfillment_location_id = 'Add and activate a pickup location before creating or submitting a physical listing.';
     }
     if (form.isbn.trim() && !/^(?:\d{9}[\dXx]|\d{13})$/.test(form.isbn.trim().replace(/[ -]/g, ''))) errors.isbn = 'Enter an ISBN-10 or ISBN-13.';
     if (Object.keys(errors).length) { setFieldErrors(errors); return false; }
@@ -334,6 +359,7 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
   const fileNames = (files: File[] | File | null | undefined) => Array.isArray(files) ? files.map((file) => file.name).join(', ') : files?.name ?? '';
   const uploadClass = 'mt-1.5 block w-full text-sm text-[var(--text-muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--surface-hover)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[var(--text)]';
   const existingMedia = listing?.media ?? [];
+  const fulfillmentLocationOptions = fulfillmentLocations.filter((location) => (location.status === 'active' && location.locality_is_active !== false) || location.id === listing?.fulfillment_location_id);
   const productPreview = buildSellerListingPreview(form, listing, preview || null, localMediaPreviews);
 
   return (
@@ -366,8 +392,11 @@ const ListingEditor: FC<{ listing: SellerListing | null; onClose: () => void; on
           </div>
           <label className="text-xs font-semibold text-[var(--text-muted)]">ISBN <span className="font-normal">(optional)</span><input maxLength={20} value={form.isbn} onChange={(event) => set('isbn', event.target.value)} className={inputClass('isbn')} />{fieldError('isbn')}</label>
           <label className="text-xs font-semibold text-[var(--text-muted)]">Price (₱)<input type="number" min="0" max="99999999.99" step="0.01" value={form.price} onChange={(event) => set('price', event.target.value)} className={inputClass('price')} />{fieldError('price')}</label>
-          <label className="text-xs font-semibold text-[var(--text-muted)]">Listing type<select value={form.format} onChange={(event) => set('format', event.target.value as ListingInput['format'])} className={inputClass('format')}><option value="Physical">Physical Book</option><option value="E-book">E-book</option></select></label>
+          <label className="text-xs font-semibold text-[var(--text-muted)]">Listing type<select value={form.format} onChange={(event) => setForm((current) => ({ ...current, format: event.target.value as ListingInput['format'], fulfillment_location_id: event.target.value === 'Physical' ? current.fulfillment_location_id : '' }))} className={inputClass('format')}><option value="Physical">Physical Book</option><option value="E-book">E-book</option></select></label>
           {form.format === 'Physical' && <>
+            <label className="text-xs font-semibold text-[var(--text-muted)] sm:col-span-2">Pickup location<select value={form.fulfillment_location_id ?? ''} onChange={(event) => set('fulfillment_location_id', event.target.value)} className={inputClass('fulfillment_location_id')}><option value="">Choose an active pickup location</option>{fulfillmentLocationOptions.map((location) => <option key={location.id} value={location.id}>{location.label} · {location.locality_label}{location.status === 'inactive' ? ' (inactive existing assignment)' : location.locality_is_active === false ? ' (locality needs updating)' : ''}</option>)}</select>{fieldError('fulfillment_location_id')}<span className="mt-1 block font-normal">This private pickup address is used for fulfillment and is not shown in the public catalog.</span></label>
+            {locationLookupError && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200 sm:col-span-2">Pickup locations could not be loaded: {locationLookupError}. Existing drafts can still be saved where the server allows it. A new physical listing may require an active location.</p>}
+            {locationLookupReady && !fulfillmentLocations.some((location) => location.status === 'active') && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200 sm:col-span-2">No active pickup location is available. Add one in Pickup Locations before creating or submitting a physical listing.</p>}
             <label className="text-xs font-semibold text-[var(--text-muted)]">Condition<select value={form.condition} onChange={(event) => set('condition', event.target.value as ListingInput['condition'])} className={inputClass('condition')}><option>New</option><option>Like New</option><option>Very Good</option><option>Good</option><option>Acceptable</option><option>Pre-owned</option></select>{fieldError('condition')}</label>
             <label className="text-xs font-semibold text-[var(--text-muted)]">Available quantity<input type="number" min="0" max="2147483647" step="1" value={form.stock_quantity} onChange={(event) => set('stock_quantity', event.target.value)} className={inputClass('stock_quantity')} />{fieldError('stock_quantity')}</label>
           </>}

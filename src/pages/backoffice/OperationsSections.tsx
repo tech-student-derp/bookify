@@ -1,6 +1,6 @@
 import { type FC, type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
-  allowedDeliveryStages, getOrder, listDeliveries, listOrders, listRefunds, nextOrderStages, reviewCancellation, reviewRefund, updateDelivery, updateOrderStatus,
+  allowedDeliveryStages, getOrder, listDeliveries, listOrders, listRefunds, nextOrderStages, recordCodPayment, reviewCancellation, reviewRefund, updateDelivery, updateOrderStatus,
   type DeliveryRecord, type DeliveryStatus, type OrderDetails, type OrderItemRecord, type OrderRecord, type OrderStatus,
   type RefundRecord, type ReviewStatus, type StaffOption,
 } from '../../services/operationsApi';
@@ -39,8 +39,15 @@ const OrderDrawer: FC<{ id: number; close: () => void; changed: () => void }> = 
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Cancellation could not be reviewed.'); }
     finally { setBusy(false); }
   };
+  const recordPayment = async () => {
+    setBusy(true); setError('');
+    try { await recordCodPayment(id); await load(); changed(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'COD collection could not be recorded.'); }
+    finally { setBusy(false); }
+  };
   return <><div className="bo-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><aside className="bo-drawer" role="dialog" aria-modal="true" aria-labelledby="order-drawer-title"><header><div><span className="bo-eyebrow">ORDER DETAILS</span><h2 id="order-drawer-title">{order ? `Order #${order.id}` : `Order #${id}`}</h2></div><button onClick={close} aria-label="Close details">×</button></header><ErrorText error={error} />{!order ? <div className="bo-drawer-content">Loading order…</div> : <div className="bo-drawer-content">
-    <dl className="bo-detail-list"><dt>Status</dt><dd><Pill value={order.status} /></dd><dt>Customer</dt><dd>{order.customer_name}</dd><dt>Placed</dt><dd>{dateText(order.created_at)}</dd><dt>Subtotal</dt><dd>{money(order.subtotal)}</dd><dt>Delivery fee</dt><dd>{money(order.delivery_fee)}</dd><dt>Total</dt><dd><strong>{money(order.total)}</strong></dd></dl>
+    <dl className="bo-detail-list"><dt>Status</dt><dd><Pill value={order.status} /></dd><dt>Customer</dt><dd>{order.customer_name}</dd><dt>Placed</dt><dd>{dateText(order.created_at)}</dd><dt>Subtotal</dt><dd>{money(order.subtotal)}</dd><dt>Delivery fee</dt><dd>{money(order.delivery_fee)}</dd><dt>Total</dt><dd><strong>{money(order.total)}</strong></dd><dt>Payment</dt><dd>{order.payment_method ? statusName(order.payment_method) : 'Not recorded'}</dd><dt>Payment status</dt><dd>{order.payment_status ? statusName(order.payment_status) : 'Not recorded'}</dd></dl>
+    {order.payment_method === 'cash_on_delivery' && order.payment_status === 'pending' && order.status === 'delivered' && <section className="bo-drawer-section"><h3>Cash on delivery</h3><p>Confirm that the courier collected the COD amount. This action records the payment as paid.</p><button className="bo-button primary" disabled={busy} onClick={() => void recordPayment()}>{busy ? 'Saving…' : 'Record COD collected'}</button></section>}
     <section className="bo-drawer-section"><h3>Delivery destination</h3><p>{order.recipient_name}<br />{order.recipient_phone}<br />{order.address_line}, {order.barangay}, {order.city}, {order.province}, {order.region}{order.postal_code ? ` ${order.postal_code}` : ''}</p></section>
     <section className="bo-drawer-section"><h3>Books · {items.length}</h3>{items.map((item) => <div className="bo-drawer-row" key={item.id}><span>{item.title_snapshot}<small>{item.author_snapshot} · Qty {item.quantity} · {item.listing_source === 'bookify' ? 'Bookify' : `Seller ${item.seller_first_name ?? ''} ${item.seller_last_name ?? ''}`}</small></span><strong>{money(Number(item.unit_price) * item.quantity)}</strong></div>)}</section>
     {order.cancellation_status === 'pending' && <section className="bo-drawer-section"><h3>Cancellation request</h3><p>{order.cancellation_reason || 'No reason was provided.'}<br /><small>Requested {dateText(order.cancellation_requested_at)}</small></p><div className="bo-inline-actions"><button className="bo-button primary" disabled={busy} onClick={() => setCancelDecision('approved')}>Approve cancellation</button><button className="bo-button secondary" disabled={busy} onClick={() => setCancelDecision('rejected')}>Reject</button></div></section>}

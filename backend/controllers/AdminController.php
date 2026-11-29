@@ -14,6 +14,7 @@ require_once __DIR__ . '/../middleware/auth.php';
 require_once __DIR__ . '/../utils/seller_id_documents.php';
 require_once __DIR__ . '/../utils/listing_media.php';
 require_once __DIR__ . '/../utils/private_listing_files.php';
+require_once __DIR__ . '/../utils/fulfillment_locations.php';
 
 set_exception_handler(static function (Throwable $e): void {
     error_log('Back-office API error: ' . $e->getMessage());
@@ -48,7 +49,6 @@ if ($action !== 'overview') {
 if (in_array($action, ['listings', 'listing-details', 'listing-create', 'review-listing'], true)) {
     requirePhase7ListingSchema($db);
 }
-
 match ($action) {
     'overview' => handleOverview($db),
     'users' => handleUsers($db),
@@ -460,6 +460,7 @@ function handleListings(PDO $db): never {
     $countStmt = $db->prepare('SELECT COUNT(*)' . $base . $whereSql);
     foreach ($params as $key => $value) $countStmt->bindValue($key, $value, PDO::PARAM_STR);
     $countStmt->execute(); $total = (int) $countStmt->fetchColumn();
+    $fulfillmentFields = fulfillmentLocationSchemaReady($db) ? ', b.fulfillment_location_id' : ', NULL AS fulfillment_location_id';
     $stmt = $db->prepare(
         'SELECT b.id, b.title, b.author, b.publisher, b.description, b.cover_image_path, b.category, b.language, b.isbn, b.price, b.stock_quantity,
                 b.`condition`, b.`format`, b.`source`, b.seller_id, b.created_by, b.listing_status,
@@ -467,7 +468,7 @@ function handleListings(PDO $db): never {
                 b.ebook_file_path,
                 b.ebook_file_format, (b.ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed,
                 seller.first_name AS seller_first_name, seller.last_name AS seller_last_name,
-                creator.first_name AS creator_first_name, creator.last_name AS creator_last_name'
+                creator.first_name AS creator_first_name, creator.last_name AS creator_last_name' . $fulfillmentFields
         . $base . $whereSql . ' ORDER BY b.created_at DESC, b.id DESC LIMIT :limit OFFSET :offset'
     );
     foreach ($params as $key => $value) $stmt->bindValue($key, $value, PDO::PARAM_STR);
@@ -487,6 +488,7 @@ function handleListingDetails(PDO $db): never {
     requireMethod('GET');
     actor($db, 'admin', 'staff');
     $id = positiveId($_GET['listing_id'] ?? null, 'listing id');
+    $fulfillmentFields = fulfillmentLocationSchemaReady($db) ? ', b.fulfillment_location_id' : ', NULL AS fulfillment_location_id';
     $stmt = $db->prepare(
         'SELECT b.id, b.title, b.author, b.publisher, b.description, b.cover_image_path, b.category, b.language, b.isbn, b.stock_quantity,
                 b.price, b.`condition`, b.`format`, b.`source`, b.seller_id, b.created_by, b.listing_status,
@@ -494,7 +496,7 @@ function handleListingDetails(PDO $db): never {
                 b.ebook_file_path,
                 b.ebook_file_format, (b.ebook_authorized_at IS NOT NULL) AS ebook_rights_confirmed,
                 seller.first_name AS seller_first_name, seller.last_name AS seller_last_name, seller.email AS seller_email,
-                creator.first_name AS creator_first_name, creator.last_name AS creator_last_name
+                creator.first_name AS creator_first_name, creator.last_name AS creator_last_name' . $fulfillmentFields . '
          FROM book_listings b LEFT JOIN users seller ON seller.id = b.seller_id
          LEFT JOIN users creator ON creator.id = b.created_by WHERE b.id = ? LIMIT 1'
     );
@@ -556,15 +558,23 @@ function handleListingCreate(PDO $db): never {
     if ($cover !== '' && !isLegacyListingImagePath($cover)) {
         errorResponse('Cover image must be a local path under uploads/books.', 422);
     }
+    $hasFulfillmentSchema = fulfillmentLocationSchemaReady($db);
     $db->beginTransaction();
     try {
+        $fulfillmentLocationId = $hasFulfillmentSchema
+            ? resolveListingFulfillmentLocation($db, 'bookify', null, (string) $format, $body['fulfillment_location_id'] ?? null, null, 'submit', true)
+            : null;
+        $fulfillmentColumn = $hasFulfillmentSchema ? ', fulfillment_location_id' : '';
+        $fulfillmentValue = $hasFulfillmentSchema ? ', ?' : '';
         $stmt = $db->prepare(
             "INSERT INTO book_listings
              (title, author, description, cover_image_path, category, price, `condition`, `format`, `source`,
-              seller_id, created_by, listing_status, publication_status, availability, reviewed_by, reviewed_at, submitted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bookify', NULL, ?, 'pending_review', 'draft', 'available', NULL, NULL, NOW())"
+              seller_id, created_by, listing_status, publication_status, availability, reviewed_by, reviewed_at, submitted_at{$fulfillmentColumn})
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bookify', NULL, ?, 'pending_review', 'draft', 'available', NULL, NULL, NOW(){$fulfillmentValue})"
         );
-        $stmt->execute([$title, $author, $description !== '' ? $description : null, $cover !== '' ? $cover : null, $category, number_format((float) $price, 2, '.', ''), $condition, $format, $actorId, $actorId]);
+        $listingParams = [$title, $author, $description !== '' ? $description : null, $cover !== '' ? $cover : null, $category, number_format((float) $price, 2, '.', ''), $condition, $format, $actorId];
+        if ($hasFulfillmentSchema) $listingParams[] = $fulfillmentLocationId;
+        $stmt->execute($listingParams);
         $id = (int) $db->lastInsertId();
         recordAdminAudit($db, $actorId, 'listing.submit', 'book_listing', $id, ['source' => 'bookify']);
         $db->commit();
@@ -606,6 +616,13 @@ function handleListingReview(PDO $db): never {
             'unpublish' => $listing['listing_status'] === 'approved' ? ['approved', 'unpublished'] : null,
         };
         if ($updates === null) { $db->rollBack(); errorResponse('This action is not valid for the listing’s current status.', 409); }
+        if (in_array($decision, ['approve', 'publish'], true)
+            && $listing['format'] === 'Physical'
+            && fulfillmentLocationSchemaReady($db)
+            && !listingHasActiveOwnedFulfillmentLocation($db, $id, (string) $listing['source'], $listing['seller_id'] === null ? null : (int) $listing['seller_id'])) {
+            $db->rollBack();
+            errorResponse('Assign or update this physical listing’s pickup location to an active location owned by the listing owner with a current reviewed PSGC locality, then retry.', 409, ['code' => 'listing_fulfillment_location_invalid']);
+        }
         if ($decision === 'approve') {
             $hasRequiredBookInfo = trim((string) $listing['title']) !== ''
                 && trim((string) $listing['author']) !== ''

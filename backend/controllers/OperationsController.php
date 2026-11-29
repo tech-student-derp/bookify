@@ -19,7 +19,7 @@ set_exception_handler(static function (Throwable $e): void {
 requireAuth();
 $db = getDB();
 $action = is_string($_GET['action'] ?? null) ? $_GET['action'] : '';
-$actions = ['orders', 'order', 'order-status', 'cancellation-review', 'deliveries', 'delivery-update', 'refunds', 'refund-review'];
+$actions = ['orders', 'order', 'order-status', 'cancellation-review', 'cod-payment', 'deliveries', 'delivery-update', 'refunds', 'refund-review'];
 if (!in_array($action, $actions, true)) errorResponse('Unknown operations action.', 404);
 requireDatabaseRole($db, 'admin', 'staff');
 requireOperationsSchema($db);
@@ -30,6 +30,7 @@ match ($action) {
     'order' => getOrder($db),
     'order-status' => updateOrderStatus($db),
     'cancellation-review' => reviewCancellation($db),
+    'cod-payment' => recordCodPayment($db),
     'deliveries' => listDeliveries($db),
     'delivery-update' => updateDelivery($db),
     'refunds' => listRefunds($db),
@@ -117,9 +118,12 @@ function listOrders(PDO $db): never {
 function getOrder(PDO $db): never {
     requireMethod('GET');
     $id = opsId($_GET['id'] ?? null, 'order id');
+    $paymentColumns = hasOperationsColumn($db, 'orders', 'payment_method') && hasOperationsColumn($db, 'orders', 'payment_status')
+        ? 'o.payment_method, o.payment_status'
+        : 'NULL AS payment_method, NULL AS payment_status';
     $stmt = $db->prepare(
         'SELECT o.id, o.customer_id, CONCAT(u.first_name, \' \', u.last_name) AS customer_name,
-                o.status, o.subtotal, o.delivery_fee, o.total, o.recipient_name, o.recipient_phone,
+                o.status, o.subtotal, o.delivery_fee, o.total, ' . $paymentColumns . ', o.recipient_name, o.recipient_phone,
                 o.address_line, o.barangay, o.city, o.province, o.region, o.postal_code,
                 o.cancellation_status, o.cancellation_reason, o.cancellation_requested_at,
                 o.created_at, o.updated_at
@@ -163,6 +167,11 @@ function updateOrderStatus(PDO $db): never {
         $stmt->execute([$id]); $order = $stmt->fetch();
         if (!$order) { $db->rollBack(); errorResponse('Order not found.', 404); }
         if (!in_array($next, $transitions[$order['status']] ?? [], true)) { $db->rollBack(); errorResponse('This order status transition is not permitted.', 409); }
+        if ($next === 'confirmed' && hasOperationsColumn($db, 'order_items', 'fulfillment_status')) {
+            $pendingItems = $db->prepare("SELECT COUNT(*) FROM order_items WHERE order_id = ? AND fulfillment_status = 'pending'");
+            $pendingItems->execute([$id]);
+            if ((int) $pendingItems->fetchColumn() > 0) { $db->rollBack(); errorResponse('Sellers must confirm or decline their items before the order can proceed.', 409); }
+        }
         $update = $db->prepare('UPDATE orders SET status = ? WHERE id = ?');
         $update->execute([$next, $id]);
         if ($next === 'ready_for_dispatch') {
@@ -189,6 +198,19 @@ function reviewCancellation(PDO $db): never {
         if (!$order) { $db->rollBack(); errorResponse('Order not found.', 404); }
         if ($order['cancellation_status'] !== 'pending') { $db->rollBack(); errorResponse('There is no pending cancellation request for this order.', 409); }
         if ($decision === 'approved' && in_array($order['status'], ['delivered','cancelled'], true)) { $db->rollBack(); errorResponse('This order can no longer be cancelled.', 409); }
+        if ($decision === 'approved' && hasOperationsColumn($db, 'order_items', 'inventory_committed')) {
+            $inventory = $db->prepare(
+                "SELECT id, book_listing_id, quantity FROM order_items
+                 WHERE order_id = ? AND fulfillment_status <> 'declined' AND inventory_committed = 1 FOR UPDATE"
+            );
+            $inventory->execute([$id]);
+            $restore = $db->prepare('UPDATE book_listings SET stock_quantity = stock_quantity + ? WHERE id = ?');
+            $release = $db->prepare('UPDATE order_items SET inventory_committed = 0 WHERE id = ? AND inventory_committed = 1');
+            foreach ($inventory->fetchAll(PDO::FETCH_ASSOC) as $line) {
+                if ($line['book_listing_id'] !== null) $restore->execute([(int) $line['quantity'], (int) $line['book_listing_id']]);
+                $release->execute([(int) $line['id']]);
+            }
+        }
         $update = $db->prepare(
             "UPDATE orders SET cancellation_status = ?, cancellation_reviewed_by = ?, cancellation_reviewed_at = NOW(),
              status = CASE WHEN ? = 'approved' THEN 'cancelled' ELSE status END WHERE id = ?"
@@ -199,6 +221,43 @@ function reviewCancellation(PDO $db): never {
         $db->commit();
     } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
     successResponse(['message' => 'Cancellation request ' . $decision . '.']);
+}
+
+function recordCodPayment(PDO $db): never {
+    requireMethod('POST');
+    $actor = opsActor($db);
+    $body = opsBody();
+    $id = opsId($body['order_id'] ?? null, 'order id');
+    if (!hasOperationsColumn($db, 'orders', 'payment_method') || !hasOperationsColumn($db, 'orders', 'payment_status')) {
+        errorResponse('Apply the Phase 9 checkout migration before recording payment collection.', 503, ['code' => 'migration_required']);
+    }
+    $db->beginTransaction();
+    try {
+        $stmt = $db->prepare('SELECT status, payment_method, payment_status FROM orders WHERE id = ? FOR UPDATE');
+        $stmt->execute([$id]); $order = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$order) { $db->rollBack(); errorResponse('Order not found.', 404); }
+        if ($order['payment_method'] !== 'cash_on_delivery') { $db->rollBack(); errorResponse('This order does not use cash on delivery.', 409); }
+        if ($order['status'] !== 'delivered') { $db->rollBack(); errorResponse('Record COD collection after the order is delivered.', 409); }
+        if ($order['payment_status'] !== 'pending') { $db->rollBack(); errorResponse('This COD payment has already been recorded.', 409); }
+        $update = $db->prepare("UPDATE orders SET payment_status = 'paid' WHERE id = ? AND payment_status = 'pending'");
+        $update->execute([$id]);
+        if ($update->rowCount() !== 1) { $db->rollBack(); errorResponse('Payment status changed. Refresh the order and try again.', 409); }
+        recordAdminAudit($db, $actor, 'order.cod_collected', 'order', $id, ['payment_method' => 'cash_on_delivery']);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+    successResponse(['message' => 'COD collection recorded.']);
+}
+
+function hasOperationsColumn(PDO $db, string $table, string $column): bool {
+    $stmt = $db->prepare(
+        'SELECT COUNT(*) FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $stmt->execute([$table, $column]);
+    return (int) $stmt->fetchColumn() === 1;
 }
 
 function listDeliveries(PDO $db): never {

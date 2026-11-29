@@ -48,6 +48,7 @@ export interface SellerApplicationRecord {
 }
 export interface ManagedListing {
   id: number; title: string; author: string; publisher?: string | null; description: string | null; cover_image_path: string | null; category: string; language?: string | null; isbn?: string | null;
+  fulfillment_location_id?: number | null;
   price: string; condition: 'New' | 'Like New' | 'Very Good' | 'Good' | 'Acceptable' | 'Pre-owned'; format: 'Physical' | 'E-book'; source: 'seller' | 'bookify';
   seller_id: number | null; created_by: number; listing_status: 'pending' | 'draft' | 'pending_review' | 'approved' | 'rejected' | 'needs_revision' | 'suspended';
   publication_status: 'draft' | 'published' | 'unpublished'; availability: 'available' | 'unavailable';

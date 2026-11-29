@@ -23,12 +23,14 @@ import VerifyEmailPage from './pages/auth/VerifyEmailPage';
 import ResendVerificationPage from './pages/auth/ResendVerificationPage';
 import AccountPage from './pages/auth/AccountPage';
 import SellerApplicationPage from './pages/auth/SellerApplicationPage';
+import CheckoutPage from './pages/checkout/CheckoutPage';
 import DashboardPage from './pages/dashboard/DashboardPage';
 import StaffAddAccountPage from './pages/StaffAddAccountPage';
 import MarketplacePage from './pages/MarketplacePage';
 import PublicSellerPage from './pages/PublicSellerPage';
 import BackOfficePage from './pages/backoffice/BackOfficePage';
 import BookifyIntro from './components/BookifyIntro';
+import DashboardWelcomeTransition from './components/DashboardWelcomeTransition';
 
 // Seller Workspace pages
 import SellerLayout from './pages/seller/SellerLayout';
@@ -37,6 +39,7 @@ import SellerListingsPage from './pages/seller/SellerListingsPage';
 import SellerOrdersPage from './pages/seller/SellerOrdersPage';
 import SellerEarningsPage from './pages/seller/SellerEarningsPage';
 import SellerSettingsPage from './pages/seller/SellerSettingsPage';
+import SellerFulfillmentLocationsPage from './pages/seller/SellerFulfillmentLocationsPage';
 
 const INTRO_DURATION_MS = 2200;
 const XAMPP_BASE_PATH = '/bookify';
@@ -136,6 +139,7 @@ const AppContent: FC<{ resolvedScheme: 'light' | 'dark'; toggle: () => void }> =
         <Route path="/books/:bookId" element={<MarketplacePage />} />
         <Route path="/sellers/:sellerId" element={<PublicSellerPage />} />
         <Route path="/cart" element={<CartRouteRedirect />} />
+        <Route path="/checkout" element={<ProtectedRoute allowedRoles={['customer']}><CheckoutPage /></ProtectedRoute>} />
         <Route path="/" element={<><LandingPage /><Footer /></>} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -145,8 +149,8 @@ const AppContent: FC<{ resolvedScheme: 'light' | 'dark'; toggle: () => void }> =
         <Route path="/staffaddaccount" element={<ProtectedRoute allowedRoles={['admin']}><StaffAddAccountPage /></ProtectedRoute>} />
 
         {/* Staff and administrator workspaces use the same operational shell, with separate permissions. */}
-        <Route path="/admin/*" element={<ProtectedRoute allowedRoles={['admin']}><BackOfficePage audience="admin" /></ProtectedRoute>} />
-        <Route path="/staff/*" element={<ProtectedRoute allowedRoles={['staff', 'admin']}><BackOfficePage audience="staff" /></ProtectedRoute>} />
+        <Route path="/admin/*" element={<ProtectedRoute allowedRoles={['admin']}><DashboardWelcomeTransition theme={resolvedScheme}><BackOfficePage audience="admin" /></DashboardWelcomeTransition></ProtectedRoute>} />
+        <Route path="/staff/*" element={<ProtectedRoute allowedRoles={['staff', 'admin']}><DashboardWelcomeTransition theme={resolvedScheme}><BackOfficePage audience="staff" /></DashboardWelcomeTransition></ProtectedRoute>} />
 
         {/* Seller Workspace — strictly protected for users with role='seller' */}
         <Route path="/seller" element={<Navigate to="/seller/overview" replace />} />
@@ -154,7 +158,9 @@ const AppContent: FC<{ resolvedScheme: 'light' | 'dark'; toggle: () => void }> =
           path="/seller/*"
           element={
             <ProtectedRoute allowedRoles={['seller']}>
-              <SellerLayout resolvedScheme={resolvedScheme} onToggleTheme={toggle} />
+              <DashboardWelcomeTransition theme={resolvedScheme}>
+                <SellerLayout resolvedScheme={resolvedScheme} onToggleTheme={toggle} />
+              </DashboardWelcomeTransition>
             </ProtectedRoute>
           }
         >
@@ -164,6 +170,7 @@ const AppContent: FC<{ resolvedScheme: 'light' | 'dark'; toggle: () => void }> =
           <Route path="orders" element={<SellerOrdersPage />} />
           <Route path="earnings" element={<SellerEarningsPage />} />
           <Route path="store-settings" element={<SellerSettingsPage />} />
+          <Route path="fulfillment-locations" element={<SellerFulfillmentLocationsPage />} />
           <Route path="*" element={<Navigate to="/seller/overview" replace />} />
         </Route>
 
@@ -172,7 +179,9 @@ const AppContent: FC<{ resolvedScheme: 'light' | 'dark'; toggle: () => void }> =
           path="/dashboard"
           element={
             <ProtectedRoute>
-              <DashboardPage />
+              <DashboardWelcomeTransition theme={resolvedScheme}>
+                <DashboardPage />
+              </DashboardWelcomeTransition>
             </ProtectedRoute>
           }
         />

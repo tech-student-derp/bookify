@@ -6,6 +6,7 @@ import {
   getListingDetails, type ManagedUser, type ManagedStaff, type SellerApplicationRecord, type ManagedListing,
   type ListingDetails, type ListingReviewHistory,
 } from '../../services/adminApi';
+import { listActiveBookifyLocationsForListing, locationErrorMessage, type FulfillmentLocation } from '../../services/fulfillmentLocationApi';
 
 const dateText = (value: string | null) => value ? new Date(value.replace(' ', 'T') + (value.endsWith('Z') ? '' : 'Z')).toLocaleDateString('en-PH') : '—';
 const money = (value: string | number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value));
@@ -97,13 +98,52 @@ export const SellerManagement: FC<{ canReviewDecisions: boolean }> = ({ canRevie
 };
 
 const ListingCreator: FC<{ onClose: () => void; onSaved: () => void }> = ({ onClose, onSaved }) => {
-  const [form, setForm] = useState({ title: '', author: '', category: '', price: '', condition: 'New', format: 'Physical', description: '', cover_image_path: '' });
-  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
-  const submit = async (event: FormEvent) => { event.preventDefault(); setBusy(true); setError(''); try { await createBookifyListing(form); onSaved(); onClose(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Listing could not be created.'); } finally { setBusy(false); } };
- return <div className="bo-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><form className="bo-modal bo-modal-wide" role="dialog" aria-modal="true" onSubmit={submit}><header><div><span className="bo-eyebrow">BOOKIFY STORE</span><h2>Submit a Bookify listing</h2></div><button type="button" onClick={onClose} aria-label="Close dialog">×</button></header><div className="bo-modal-body bo-form-grid"><label>Book title<input required maxLength={255} value={form.title} onChange={(e) => set('title', e.target.value)} /></label><label>Author<input required maxLength={255} value={form.author} onChange={(e) => set('author', e.target.value)} /></label><label>Category<input required maxLength={100} value={form.category} onChange={(e) => set('category', e.target.value)} /></label><label>Price (₱)<input required type="number" min="0.01" step="0.01" value={form.price} onChange={(e) => set('price', e.target.value)} /></label><label>Condition<select value={form.condition} onChange={(e) => set('condition', e.target.value)}><option>New</option><option>Like New</option><option>Very Good</option><option>Good</option><option>Acceptable</option><option>Pre-owned</option></select></label><label>Format<select value={form.format} onChange={(e) => set('format', e.target.value)}><option>Physical</option><option disabled>E-book (private upload not available here)</option></select></label><label className="bo-form-wide">Cover path<input placeholder="/uploads/books/filename.jpg" value={form.cover_image_path} onChange={(e) => set('cover_image_path', e.target.value)} /><small>Optional. Use a local path under /uploads/books. Image upload is not configured.</small></label><label className="bo-form-wide">Description<textarea rows={4} maxLength={10000} value={form.description} onChange={(e) => set('description', e.target.value)} /></label>{error && <p className="bo-inline-error bo-form-wide" role="alert">{error}</p>}</div><footer><button type="button" className="bo-button secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="bo-button primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit for review'}</button></footer></form></div>;
-};
+  const [form, setForm] = useState({ title: '', author: '', category: '', price: '', condition: 'New', format: 'Physical', description: '', cover_image_path: '', fulfillment_location_id: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [locations, setLocations] = useState<FulfillmentLocation[]>([]);
+  const [locationLookupReady, setLocationLookupReady] = useState(false);
+  const [locationError, setLocationError] = useState('');
 
+  useEffect(() => {
+    let live = true;
+    listActiveBookifyLocationsForListing()
+      .then((rows) => { if (live) { setLocations(rows); setLocationLookupReady(true); setLocationError(''); } })
+      .catch((cause: unknown) => { if (live) { setLocationLookupReady(false); setLocationError(locationErrorMessage(cause, 'Active Bookify locations could not be loaded.')); } });
+    return () => { live = false; };
+  }, []);
+
+  const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try { await createBookifyListing(form); onSaved(); onClose(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Listing could not be created.'); }
+    finally { setBusy(false); }
+  };
+
+  return <div className="bo-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    <form className="bo-modal bo-modal-wide" role="dialog" aria-modal="true" aria-labelledby="bookify-listing-title" onSubmit={submit}>
+      <header><div><span className="bo-eyebrow">BOOKIFY STORE</span><h2 id="bookify-listing-title">Submit a Bookify listing</h2></div><button type="button" onClick={onClose} aria-label="Close dialog">×</button></header>
+      <div className="bo-modal-body bo-form-grid">
+        <label>Book title<input required maxLength={255} value={form.title} onChange={(event) => set('title', event.target.value)} /></label>
+        <label>Author<input required maxLength={255} value={form.author} onChange={(event) => set('author', event.target.value)} /></label>
+        <label>Category<input required maxLength={100} value={form.category} onChange={(event) => set('category', event.target.value)} /></label>
+        <label>Price (PHP)<input required type="number" min="0.01" step="0.01" value={form.price} onChange={(event) => set('price', event.target.value)} /></label>
+        <label>Condition<select value={form.condition} onChange={(event) => set('condition', event.target.value)}><option>New</option><option>Like New</option><option>Very Good</option><option>Good</option><option>Acceptable</option><option>Pre-owned</option></select></label>
+        <label>Format<select value={form.format} onChange={(event) => set('format', event.target.value)}><option>Physical</option><option disabled>E-book (private upload not available here)</option></select></label>
+        <label className="bo-form-wide">Bookify pickup location<select required={locationLookupReady} value={form.fulfillment_location_id} onChange={(event) => set('fulfillment_location_id', event.target.value)}><option value="">Choose an active Bookify location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.label} · {location.locality_label}</option>)}</select><small>This address and contact are private and will not appear in the public catalog.</small></label>
+        {locationLookupReady && locations.length === 0 && <p className="bo-info-note bo-form-wide">No active Bookify location is configured. Ask an administrator to add one before creating a physical Bookify listing.</p>}
+        {locationError && <p className="bo-info-note bo-form-wide">Active Bookify locations could not be loaded: {locationError}. The server will enforce location requirements if Phase 2 is installed.</p>}
+        <label className="bo-form-wide">Cover path<input placeholder="/uploads/books/filename.jpg" value={form.cover_image_path} onChange={(event) => set('cover_image_path', event.target.value)} /><small>Optional. Use a local path under /uploads/books. Image upload is not configured.</small></label>
+        <label className="bo-form-wide">Description<textarea rows={4} maxLength={10000} value={form.description} onChange={(event) => set('description', event.target.value)} /></label>
+        {error && <p className="bo-inline-error bo-form-wide" role="alert">{error}</p>}
+      </div>
+      <footer><button type="button" className="bo-button secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="bo-button primary" disabled={busy || (locationLookupReady && locations.length === 0)}>{busy ? 'Submitting…' : 'Submit for review'}</button></footer>
+    </form>
+  </div>;
+};
 export const ListingsManagement: FC = () => {
   const [rows, setRows] = useState<ManagedListing[]>([]); const [total, setTotal] = useState(0); const [page, setPage] = useState(1); const [status, setStatus] = useState('pending'); const [source, setSource] = useState(''); const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [creator, setCreator] = useState(false); const [selected, setSelected] = useState<ManagedListing | null>(null); const [decision, setDecision] = useState<Parameters<typeof reviewListing>[0]['decision'] | null>(null); const [reload, setReload] = useState(0);
@@ -130,7 +170,7 @@ export const ListingsManagement: FC = () => {
   return <>
     <SectionHeading eyebrow="LISTING MODERATION" title="Book listings" description="Review seller submissions and manage Bookify-created listings." action={<button className="bo-button primary" onClick={() => setCreator(true)}>＋ Bookify listing</button>} />
     <ErrorNotice text={error} />
-    <section className="bo-table-panel"><div className="bo-table-toolbar"><input aria-label="Search listings" placeholder="Search title or author" value={query} onChange={(event) => { setLoading(true); setPage(1); setQuery(event.target.value); }} /><select aria-label="Filter listings by status" value={status} onChange={(event) => { setLoading(true); setPage(1); setStatus(event.target.value); }}><option value="pending">Pending review</option><option value="needs_revision">Needs revision</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option><option value="all">All statuses</option></select><select aria-label="Filter listing source" value={source} onChange={(event) => { setLoading(true); setPage(1); setSource(event.target.value); }}><option value="">All sources</option><option value="seller">Seller listings</option><option value="bookify">Bookify listings</option></select></div><div className="bo-table-scroll"><table className="bo-table"><thead><tr><th>Book</th><th>Source</th><th>Category</th><th>Price</th><th>Status</th><th>Submitted</th><th /></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td><strong>{row.title || 'Untitled draft'}</strong><small>{row.author} · {row.format === 'Physical' ? `${row.condition} · ` : ''}{row.format}</small></td><td>{row.source === 'bookify' ? 'Bookify' : `${row.seller_first_name ?? ''} ${row.seller_last_name ?? ''}`}</td><td>{row.category}</td><td>{money(row.price)}</td><td><StatusPill value={row.listing_status} /></td><td>{dateText(row.submitted_at ?? row.created_at)}</td><td><button className="bo-row-action" onClick={() => { setDetails(null); setHistory([]); setDetailsError(''); setDetailsLoading(true); setSelected(row); }}>Inspect</button></td></tr>)}</tbody></table></div><TableState loading={loading} error={error} empty={!rows.length} emptyText="No listings found for this view." /><Pager page={page} perPage={20} total={total} onPage={(next) => { setLoading(true); setPage(next); }} /></section>
+    <section className="bo-table-panel"><div className="bo-table-toolbar"><input aria-label="Search listings" placeholder="Search title or author" value={query} onChange={(event) => { setLoading(true); setPage(1); setQuery(event.target.value); }} /><select aria-label="Filter listings by status" value={status} onChange={(event) => { setLoading(true); setPage(1); setStatus(event.target.value); }}><option value="pending">Pending review</option><option value="needs_revision">Needs revision</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option><option value="all">All statuses</option></select><select aria-label="Filter listing source" value={source} onChange={(event) => { setLoading(true); setPage(1); setSource(event.target.value); }}><option value="">All sources</option><option value="seller">Seller listings</option><option value="bookify">Bookify listings</option></select></div><div className="bo-table-scroll"><table className="bo-table"><thead><tr><th>Book</th><th>Source</th><th>Category</th><th>Fulfillment</th><th>Price</th><th>Status</th><th>Submitted</th><th /></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td><strong>{row.title || 'Untitled draft'}</strong><small>{row.author} · {row.format === 'Physical' ? `${row.condition} · ` : ''}{row.format}</small></td><td>{row.source === 'bookify' ? 'Bookify' : `${row.seller_first_name ?? ''} ${row.seller_last_name ?? ''}`}</td><td>{row.category}</td><td>{row.format !== 'Physical' ? 'Not required' : row.fulfillment_location_id ? 'Assigned' : <strong className="text-amber-700 dark:text-amber-300">Unassigned</strong>}</td><td>{money(row.price)}</td><td><StatusPill value={row.listing_status} /></td><td>{dateText(row.submitted_at ?? row.created_at)}</td><td><button className="bo-row-action" onClick={() => { setDetails(null); setHistory([]); setDetailsError(''); setDetailsLoading(true); setSelected(row); }}>Inspect</button></td></tr>)}</tbody></table></div><TableState loading={loading} error={error} empty={!rows.length} emptyText="No listings found for this view." /><Pager page={page} perPage={20} total={total} onPage={(next) => { setLoading(true); setPage(next); }} /></section>
     {creator && <ListingCreator onClose={() => setCreator(false)} onSaved={() => { setLoading(true); setReload((value) => value + 1); }} />}
     {current && <div className="bo-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><aside className="bo-drawer" role="dialog" aria-modal="true" aria-labelledby="listing-drawer-title"><header><div><span className="bo-eyebrow">{current.source === 'bookify' ? 'BOOKIFY STORE LISTING' : 'SELLER SUBMISSION'}</span><h2 id="listing-drawer-title">{current.title || 'Untitled draft'}</h2></div><button onClick={() => setSelected(null)} aria-label="Close details">×</button></header><div className="bo-drawer-content">
       {detailsLoading && <p role="status">Loading listing details…</p>}{detailsError && <p className="bo-inline-error" role="alert">{detailsError}</p>}
