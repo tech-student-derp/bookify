@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import type { User } from '../../types/auth';
 import ThemeToggle from '../../components/ThemeToggle';
 import NotificationCenter from '../../components/NotificationCenter';
+import AccountAvatar from '../../components/AccountAvatar';
 
 interface SellerHeaderProps {
   user: User;
@@ -30,8 +31,6 @@ export const SellerHeader: FC<SellerHeaderProps> = ({
   };
 
   const sectionTitle = getSectionTitle(location.pathname);
-  const initials = `${user.first_name?.[0] ?? ''}${user.last_name?.[0] ?? ''}`.toUpperCase() || 'S';
-
   return (
     <header className="seller-dashboard-header sticky top-0 z-30 flex items-center justify-between h-16 px-4 md:px-6 lg:px-8 border-b border-[var(--border)] bg-[var(--surface)]/80 backdrop-blur-md transition-colors duration-200">
       {/* Left: Mobile hamburger & Breadcrumb */}
@@ -95,9 +94,7 @@ export const SellerHeader: FC<SellerHeaderProps> = ({
 
         {/* Profile Pill */}
         <div className="flex items-center gap-2 pl-2 border-l border-[var(--border)]">
-          <div className="w-8 h-8 rounded-full bg-[var(--accent)] text-white flex items-center justify-center text-xs font-bold font-mono shadow-sm">
-            {initials}
-          </div>
+          <AccountAvatar user={user} />
           <div className="hidden xl:flex flex-col text-left">
             <span className="text-xs font-semibold leading-tight text-[var(--text)]">
               {user.first_name} {user.last_name}

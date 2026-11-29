@@ -2,6 +2,8 @@ import { useState, type FC } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../hooks/useTheme';
+import { useDashboardSidebarPreference } from '../../hooks/useDashboardSidebarPreference';
+import { useSmoothDashboardScroll } from '../../hooks/useSmoothDashboardScroll';
 import { DashboardSidebar, type DashboardTab } from './DashboardSidebar';
 import { DashboardHeader } from './DashboardHeader';
 import { OverviewTab } from './tabs/OverviewTab';
@@ -24,7 +26,9 @@ const DashboardPage: FC<DashboardPageProps> = ({ initialTab = 'overview' }) => {
   const paramTab = requestedTab as DashboardTab | null;
   const validTabs: DashboardTab[] = ['overview', 'orders', 'wishlist', 'settings'];
   const activeTab = paramTab && validTabs.includes(paramTab) ? paramTab : initialTab;
+  useSmoothDashboardScroll(activeTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { collapsed: sidebarCollapsed, toggleCollapsed: toggleSidebarCollapsed } = useDashboardSidebarPreference();
 
   const handleSelectTab = (tab: DashboardTab) => {
     setSearchParams(tab === 'overview' ? {} : { tab });
@@ -56,6 +60,7 @@ const DashboardPage: FC<DashboardPageProps> = ({ initialTab = 'overview' }) => {
         display: 'flex',
       }}
       className="customer-dashboard"
+      data-sidebar-collapsed={sidebarCollapsed}
     >
       {/* Sidebar */}
       <DashboardSidebar
@@ -64,6 +69,8 @@ const DashboardPage: FC<DashboardPageProps> = ({ initialTab = 'overview' }) => {
         onSelectTab={handleSelectTab}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebarCollapsed}
         onLogout={handleLogout}
       />
 
@@ -75,7 +82,7 @@ const DashboardPage: FC<DashboardPageProps> = ({ initialTab = 'overview' }) => {
           flexDirection: 'column',
           minWidth: 0,
         }}
-        className="customer-dashboard-main lg:ml-[260px]"
+        className="customer-dashboard-main"
       >
         {/* Top Navigation Bar */}
         <DashboardHeader

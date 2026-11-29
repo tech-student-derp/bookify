@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FC, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import AccountAvatar from './AccountAvatar';
 import NotificationCenter from './NotificationCenter';
 import ThemeToggle from './ThemeToggle';
 
@@ -95,8 +96,6 @@ const Navbar: FC<NavbarProps> = ({ resolvedScheme, onToggleTheme }) => {
     navigate('/');
   };
 
-  const avatarUrl = user?.avatar_url || null;
-
   return (
     <nav className={`site-navbar${isScrolled ? ' is-scrolled' : ''}`} aria-label="Main navigation">
       <div className="site-navbar-inner">
@@ -128,10 +127,7 @@ const Navbar: FC<NavbarProps> = ({ resolvedScheme, onToggleTheme }) => {
               aria-controls="site-account-menu"
               onClick={() => setAccountOpen((open) => !open)}
             >
-              <span className="account-avatar" aria-hidden="true">
-                <UserIcon />
-                {avatarUrl && <img src={avatarUrl} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
-              </span>
+              <AccountAvatar user={user ?? null} />
               <ChevronIcon />
             </button>
 
@@ -140,10 +136,7 @@ const Navbar: FC<NavbarProps> = ({ resolvedScheme, onToggleTheme }) => {
                 {authenticated && user ? (
                   <>
                     <div className="account-menu-profile">
-                      <span className="account-avatar account-avatar-large" aria-hidden="true">
-                        <UserIcon />
-                        {avatarUrl && <img src={avatarUrl} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
-                      </span>
+                      <AccountAvatar user={user} size="large" />
                       <span className="account-menu-profile-copy">
                         <strong>{user.first_name} {user.last_name}</strong>
                         <small>{user.email}</small>

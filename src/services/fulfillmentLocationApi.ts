@@ -112,6 +112,24 @@ export async function listSellerLocationOptions() {
   return result.locations;
 }
 
+export async function getSellerPrimaryLocation() {
+  const result = await locationRequest<{
+    success: true;
+    has_profile: boolean;
+    primary_location_id: number | null;
+  }>('seller-primary');
+  return result;
+}
+
+export async function setSellerPrimaryLocation(primaryLocationId: number | null) {
+  const result = await locationRequest<{
+    success: true;
+    message: string;
+    primary_location_id: number | null;
+  }>('seller-primary-set', 'POST', { primary_location_id: primaryLocationId });
+  return result;
+}
+
 export async function listBookifyLocations(activeOnly: boolean) {
   const result = await locationRequest<{ success: true; locations: FulfillmentLocation[] }>(activeOnly ? 'bookify-active' : 'bookify-manage');
   return result.locations;

@@ -19,6 +19,7 @@ require_once __DIR__ . '/../utils/audit.php';
 require_once __DIR__ . '/../utils/verification_rate_limit.php';
 require_once __DIR__ . '/../utils/turnstile.php';
 require_once __DIR__ . '/../utils/email_otp.php';
+require_once __DIR__ . '/../utils/private_avatars.php';
 require_once __DIR__ . '/../middleware/auth.php';
 
 // Configure error logging and handlers to keep API output pure JSON
@@ -75,6 +76,9 @@ try {
         'resend-verification' => handleResendVerification(),
         'me'                  => handleMe(),
         'update-profile'      => handleUpdateProfile(),
+        'upload-avatar'       => handleUploadAvatar(),
+        'remove-avatar'       => handleRemoveAvatar(),
+        'avatar-image'        => handleAvatarImage(),
         'change-password'     => handleChangePassword(),
         'create-staff'        => handleCreateStaff(),
         'list-staff'          => handleListStaff(),
@@ -236,9 +240,10 @@ function handleLogin(): never {
 
     $db   = getDB();
     $statusSelect = hasAccountStatusColumn($db) ? ', account_status' : '';
+    $avatarSelect = privateAvatarSchemaReady($db) ? ', avatar_key' : '';
     $stmt = $db->prepare(
         'SELECT id, first_name, last_name, email, password_hash,
-                role, is_verified, contact_number' . $statusSelect . '
+                role, is_verified, contact_number' . $statusSelect . $avatarSelect . '
          FROM users WHERE email = ? LIMIT 1'
     );
     $stmt->execute([$email]);
@@ -283,6 +288,7 @@ function handleLogin(): never {
             'role'           => $user['role'],
             'is_verified'    => (bool) $user['is_verified'],
             'contact_number' => $user['contact_number'],
+            'avatar_url'     => privateAvatarUrl($user['avatar_key'] ?? null),
         ],
     ]);
 }
@@ -484,8 +490,9 @@ function handleMe(): never {
 
     $db   = getDB();
     $statusSelect = hasAccountStatusColumn($db) ? ', account_status' : '';
+    $avatarSelect = privateAvatarSchemaReady($db) ? ', avatar_key' : '';
     $stmt = $db->prepare(
-        'SELECT id, first_name, last_name, email, role, is_verified, contact_number, created_at' . $statusSelect . '
+        'SELECT id, first_name, last_name, email, role, is_verified, contact_number, created_at' . $statusSelect . $avatarSelect . '
          FROM users WHERE id = ? LIMIT 1'
     );
     $stmt->execute([$_SESSION['user_id']]);
@@ -518,6 +525,7 @@ function handleMe(): never {
             'is_verified'    => (bool) $user['is_verified'],
             'contact_number' => $user['contact_number'],
             'created_at'     => $user['created_at'],
+            'avatar_url'     => privateAvatarUrl($user['avatar_key'] ?? null),
         ],
     ]);
 }
@@ -562,6 +570,13 @@ function handleUpdateProfile(): never {
     $_SESSION['last_name']      = $lastName;
     $_SESSION['contact_number'] = $contactNumber !== '' ? $contactNumber : null;
 
+    $avatarKey = null;
+    if (privateAvatarSchemaReady($db)) {
+        $avatarStmt = $db->prepare('SELECT avatar_key FROM users WHERE id = ? LIMIT 1');
+        $avatarStmt->execute([$_SESSION['user_id']]);
+        $avatarKey = $avatarStmt->fetchColumn() ?: null;
+    }
+
     successResponse([
         'message' => 'Profile updated successfully.',
         'user'    => [
@@ -572,11 +587,138 @@ function handleUpdateProfile(): never {
             'role'           => $_SESSION['role'],
             'is_verified'    => (bool) $_SESSION['is_verified'],
             'contact_number' => $contactNumber !== '' ? $contactNumber : null,
+            'avatar_url'     => privateAvatarUrl(is_string($avatarKey) ? $avatarKey : null),
         ],
     ]);
 }
 
 // ── Change Password ───────────────────────────────────────────────────────────
+function handleUploadAvatar(): never {
+    requireMethod('POST');
+    requireAuth();
+    if (!validateCsrfToken()) errorResponse('Invalid or missing CSRF token.', 403);
+
+    $db = getDB();
+    requireActiveAccount($db);
+    if (!privateAvatarSchemaReady($db)) {
+        errorResponse('Apply the account avatar migration before uploading a profile picture.', 503, ['code' => 'migration_required']);
+    }
+
+    $upload = $_FILES['avatar'] ?? null;
+    if (!is_array($upload) || ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($upload['tmp_name'] ?? null)) {
+        errorResponse('Choose a valid profile image to upload.', 422);
+    }
+    $temporaryPath = $upload['tmp_name'];
+    $size = (int) ($upload['size'] ?? 0);
+    if ($size < 1 || $size > 5 * 1024 * 1024 || !is_uploaded_file($temporaryPath)) {
+        errorResponse('Profile images must be non-empty and no larger than 5 MB.', 422);
+    }
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($temporaryPath);
+    $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    $image = @getimagesize($temporaryPath);
+    if (!is_string($mime) || !isset($extensions[$mime]) || $image === false || ($image['mime'] ?? null) !== $mime) {
+        errorResponse('Only valid JPEG, PNG, and WebP profile images are permitted.', 422);
+    }
+    $width = (int) ($image[0] ?? 0);
+    $height = (int) ($image[1] ?? 0);
+    if ($width < 1 || $height < 1 || $width > 5000 || $height > 5000 || $width * $height > 16_000_000) {
+        errorResponse('The profile image dimensions are too large. Choose an image up to 16 megapixels.', 422);
+    }
+
+    $directory = dirname(__DIR__, 2) . '/uploads/private-avatars';
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        errorResponse('Profile image storage is unavailable.', 500);
+    }
+    $avatarKey = bin2hex(random_bytes(24)) . '.' . $extensions[$mime];
+    $newPath = privateAvatarPath($avatarKey);
+    if ($newPath === null || !move_uploaded_file($temporaryPath, $newPath)) {
+        errorResponse('The profile image could not be stored.', 500);
+    }
+
+    $oldKey = null;
+    try {
+        $db->beginTransaction();
+        $current = $db->prepare('SELECT avatar_key FROM users WHERE id = ? FOR UPDATE');
+        $current->execute([(int) $_SESSION['user_id']]);
+        $oldKey = $current->fetchColumn();
+        if ($oldKey === false) {
+            throw new RuntimeException('The authenticated account no longer exists.');
+        }
+        $save = $db->prepare('UPDATE users SET avatar_key = ? WHERE id = ?');
+        if (!$save->execute([$avatarKey, (int) $_SESSION['user_id']]) || $save->rowCount() !== 1) {
+            throw new RuntimeException('The account avatar update did not affect exactly one account.');
+        }
+        $verify = $db->prepare('SELECT avatar_key FROM users WHERE id = ? LIMIT 1');
+        $verify->execute([(int) $_SESSION['user_id']]);
+        if ($verify->fetchColumn() !== $avatarKey) {
+            throw new RuntimeException('The account avatar update could not be confirmed.');
+        }
+        if (!$db->commit()) {
+            throw new RuntimeException('The account avatar transaction could not be committed.');
+        }
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        @unlink($newPath);
+        throw $error;
+    }
+    removePrivateAvatarFile(is_string($oldKey) ? $oldKey : null);
+    successResponse(['message' => 'Profile picture updated.', 'avatar_url' => privateAvatarUrl($avatarKey)]);
+}
+
+function handleRemoveAvatar(): never {
+    requireMethod('POST');
+    requireAuth();
+    if (!validateCsrfToken()) errorResponse('Invalid or missing CSRF token.', 403);
+
+    $db = getDB();
+    requireActiveAccount($db);
+    if (!privateAvatarSchemaReady($db)) {
+        errorResponse('Apply the account avatar migration before managing a profile picture.', 503, ['code' => 'migration_required']);
+    }
+
+    $db->beginTransaction();
+    try {
+        $current = $db->prepare('SELECT avatar_key FROM users WHERE id = ? FOR UPDATE');
+        $current->execute([$_SESSION['user_id']]);
+        $oldKey = $current->fetchColumn();
+        $clear = $db->prepare('UPDATE users SET avatar_key = NULL WHERE id = ?');
+        $clear->execute([$_SESSION['user_id']]);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+    removePrivateAvatarFile(is_string($oldKey) ? $oldKey : null);
+    successResponse(['message' => 'Profile picture removed.', 'avatar_url' => null]);
+}
+
+function handleAvatarImage(): never {
+    requireMethod('GET');
+    requireAuth();
+    $db = getDB();
+    requireActiveAccount($db);
+    if (!privateAvatarSchemaReady($db)) errorResponse('Profile picture storage is not configured.', 404);
+
+    $stmt = $db->prepare('SELECT avatar_key FROM users WHERE id = ? LIMIT 1');
+    $stmt->execute([$_SESSION['user_id']]);
+    $avatarKey = $stmt->fetchColumn();
+    $path = is_string($avatarKey) ? privateAvatarPath($avatarKey) : null;
+    if ($path === null || !is_file($path)) errorResponse('Profile picture not found.', 404);
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($path);
+    if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) errorResponse('Profile picture not found.', 404);
+    while (ob_get_level() > 0) ob_end_clean();
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . (string) filesize($path));
+    header('Cache-Control: private, max-age=3600');
+    header('X-Content-Type-Options: nosniff');
+    readfile($path);
+    exit;
+}
+
 function handleChangePassword(): never {
     requireMethod('POST');
     requireAuth();

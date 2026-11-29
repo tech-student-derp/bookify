@@ -216,7 +216,7 @@ export const BannerCropEditor: FC<BannerCropEditorProps> = ({
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 id="banner-crop-title" className="text-lg font-semibold text-[var(--text)]">Crop store banner</h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">Drag to reposition and use the zoom control to resize the crop. Banner shape: 3:1.</p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Drag to reposition and use the zoom control to resize the crop. The staged banner is saved with the main Store Settings button.</p>
           </div>
           <button
             type="button"
@@ -273,7 +273,7 @@ export const BannerCropEditor: FC<BannerCropEditorProps> = ({
                 </p>
               )}
             </div>
-            <p className="text-[11px] text-[var(--text-muted)]">The existing banner stays in place until you save this crop.</p>
+            <p className="text-[11px] text-[var(--text-muted)]">The existing banner stays in place until you save your Store Settings.</p>
           </div>
         </div>
 
@@ -298,7 +298,7 @@ export const BannerCropEditor: FC<BannerCropEditorProps> = ({
             disabled={!preview || preparingPreview || !!previewError || busy}
             className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? 'Uploading…' : 'Confirm and Save Banner'}
+            {busy ? 'Preparing…' : 'Stage Banner'}
           </button>
         </div>
       </section>

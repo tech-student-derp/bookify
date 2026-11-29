@@ -19,3 +19,8 @@ AddType text/plain .php .phtml .php3 .php4 .php5 .php7 .phps .phar
 <If "%{REQUEST_URI} =~ m#(?i)(?:^|/)books(?:/|$)#">
   Require all denied
 </If>
+
+# Account avatars are served only by the authenticated AuthController endpoint.
+<If "%{REQUEST_URI} =~ m#(?i)(?:^|/)private-avatars(?:/|$)#">
+  Require all denied
+</If>

@@ -1,8 +1,10 @@
-import { useState, type FC, type FormEvent } from 'react';
+import { useRef, useState, type FC, type FormEvent, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { User } from '../../../types/auth';
 import { updateProfile, changePassword, resendVerification } from '../../../services/authApi';
 import { useAuth } from '../../../contexts/AuthContext';
+import AccountAvatar from '../../../components/AccountAvatar';
+import { removeAccountAvatar, uploadAccountAvatar } from '../../../services/avatarApi';
 
 interface SettingsTabProps {
   user: User;
@@ -19,6 +21,10 @@ export const SettingsTab: FC<SettingsTabProps> = ({ user }) => {
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
   const [profileFieldErrors, setProfileFieldErrors] = useState<Record<string, string>>({});
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const [avatarNotice, setAvatarNotice] = useState('');
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   // Password form state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -37,6 +43,50 @@ export const SettingsTab: FC<SettingsTabProps> = ({ user }) => {
   const [resendMessage, setResendMessage] = useState('');
 
   const isVerified = user.is_verified;
+
+  const handleAvatarUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setAvatarError('');
+    setAvatarNotice('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setAvatarError('Choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size < 1 || file.size > 5 * 1024 * 1024) {
+      setAvatarError('Profile images must be no larger than 5 MB.');
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      const result = await uploadAccountAvatar(file);
+      const refreshedUser = await refreshAuth();
+      if (!refreshedUser || refreshedUser.avatar_url !== result.avatar_url) {
+        throw new Error('The profile picture upload could not be confirmed. Please try again.');
+      }
+      setAvatarNotice(result.message ?? 'Profile picture updated.');
+    } catch (error: unknown) {
+      setAvatarError(error instanceof Error ? error.message : 'Profile picture could not be uploaded.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleAvatarRemoval = async () => {
+    setAvatarBusy(true);
+    setAvatarError('');
+    setAvatarNotice('');
+    try {
+      const result = await removeAccountAvatar();
+      await refreshAuth();
+      setAvatarNotice(result.message ?? 'Profile picture removed.');
+    } catch (error: unknown) {
+      setAvatarError(error instanceof Error ? error.message : 'Profile picture could not be removed.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
 
   const handleUpdateProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -271,6 +321,25 @@ export const SettingsTab: FC<SettingsTabProps> = ({ user }) => {
           </button>
         )}
       </div>
+
+      <section className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6" aria-labelledby="account-avatar-heading">
+        <div className="flex flex-wrap items-center gap-4">
+          <AccountAvatar user={user} size="large" />
+          <div className="min-w-0 flex-1">
+            <h2 id="account-avatar-heading" className="text-base font-semibold text-[var(--text-heading)]">Profile picture</h2>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">Used for your account across Bookify. Without a picture, your initials appear.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60">
+                {avatarBusy ? 'Saving…' : user.avatar_url ? 'Change picture' : 'Upload picture'}
+              </button>
+              {user.avatar_url && <button type="button" disabled={avatarBusy} onClick={() => void handleAvatarRemoval()} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-60">Remove picture</button>}
+              <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => void handleAvatarUpload(event)} aria-label="Upload account profile picture" />
+            </div>
+          </div>
+        </div>
+        {avatarError && <p className="mt-3 text-sm text-red-600 dark:text-red-400" role="alert">{avatarError}</p>}
+        {avatarNotice && <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-300" role="status">{avatarNotice}</p>}
+      </section>
 
       {/* Profile Information Card */}
       <div

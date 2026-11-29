@@ -18,15 +18,15 @@ set_exception_handler(static function (Throwable $error): void {
 });
 
 $action = is_string($_GET['action'] ?? null) ? $_GET['action'] : 'seller-list';
-$getActions = ['seller-list', 'seller-active', 'seller-options', 'bookify-active', 'bookify-manage'];
-$sellerWrites = ['seller-create', 'seller-update', 'seller-status'];
+$getActions = ['seller-list', 'seller-active', 'seller-options', 'seller-primary', 'bookify-active', 'bookify-manage'];
+$sellerWrites = ['seller-create', 'seller-update', 'seller-status', 'seller-primary-set'];
 $bookifyWrites = ['bookify-create', 'bookify-update', 'bookify-status'];
 if (!in_array($action, [...$getActions, ...$sellerWrites, ...$bookifyWrites], true)) errorResponse('Unknown fulfillment location action.', 404);
 requireMethod(in_array($action, $getActions, true) ? 'GET' : 'POST');
 requireAuth();
 $db = getDB();
 
-if (in_array($action, ['seller-list', 'seller-active', 'seller-options', ...$sellerWrites], true)) {
+if (in_array($action, ['seller-list', 'seller-active', 'seller-options', 'seller-primary', ...$sellerWrites], true)) {
     requireDatabaseRole($db, 'seller');
     $sellerId = (int) $_SESSION['user_id'];
     requireEligibleFulfillmentSeller($db, $sellerId);
@@ -50,6 +50,8 @@ if (in_array($action, [...$sellerWrites, ...$bookifyWrites], true) && !validateC
 if ($action === 'seller-list') listFulfillmentLocations($db, 'seller', $ownerId, false, true);
 if ($action === 'seller-active') listFulfillmentLocations($db, 'seller', $ownerId, true, false);
 if ($action === 'seller-options') listFulfillmentLocations($db, 'seller', $ownerId, false, false);
+if ($action === 'seller-primary') getSellerPrimaryLocation($db, $ownerId);
+if ($action === 'seller-primary-set') setSellerPrimaryLocation($db, $ownerId, getJsonBody());
 if ($action === 'bookify-active') listFulfillmentLocations($db, 'bookify', null, true, false);
 if ($action === 'bookify-manage') listFulfillmentLocations($db, 'bookify', null, false, true);
 if (str_ends_with($action, '-create')) saveFulfillmentLocation($db, $ownerType, $ownerId, null);
@@ -234,6 +236,18 @@ function updateFulfillmentLocationStatus(PDO $db, string $ownerType, ?int $owner
             errorResponse('This location cannot be activated because its locality is not part of the active reviewed PSGC dataset. Edit and save it with a current locality first.', 409, ['code' => 'location_locality_not_active']);
         }
         if ($status === 'inactive' && $location['status'] === 'active') {
+            if (sellerPrimaryLocationSchemaReady($db)) {
+                $primaryStmt = $db->prepare('SELECT COUNT(*) FROM seller_profiles WHERE primary_fulfillment_location_id = ?');
+                $primaryStmt->execute([$id]);
+                if ((int) $primaryStmt->fetchColumn() > 0) {
+                    $db->rollBack();
+                    errorResponse(
+                        'This location is the seller storefront primary pickup location. Choose another primary location or clear the selection before deactivating it.',
+                        409,
+                        ['code' => 'primary_location_in_use']
+                    );
+                }
+            }
             $dependencies = $db->prepare(
                 "SELECT COUNT(*) FROM book_listings
                  WHERE fulfillment_location_id = ? AND `format` = 'Physical'
@@ -277,6 +291,68 @@ function lockOwnedLocation(PDO $db, int $id, string $ownerType, ?int $ownerId): 
     $location = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$location) errorResponse('Fulfillment location not found.', 404);
     return $location;
+}
+
+function getSellerPrimaryLocation(PDO $db, ?int $sellerId): never {
+    requireSellerPrimaryLocationSchema($db);
+    $stmt = $db->prepare('SELECT primary_fulfillment_location_id FROM seller_profiles WHERE user_id = ? LIMIT 1');
+    $stmt->execute([$sellerId]);
+    $primaryId = $stmt->fetchColumn();
+    successResponse([
+        'has_profile' => $primaryId !== false || sellerProfileExists($db, $sellerId),
+        'primary_location_id' => $primaryId === false || $primaryId === null ? null : (int) $primaryId,
+    ]);
+}
+
+function setSellerPrimaryLocation(PDO $db, ?int $sellerId, array $body): never {
+    requireSellerPrimaryLocationSchema($db);
+    $rawId = $body['primary_location_id'] ?? null;
+    $locationId = null;
+    if ($rawId !== null && $rawId !== '') {
+        $locationId = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($locationId === false) errorResponse('Choose an active pickup location.', 422, ['errors' => ['primary_location_id' => 'Choose one of your active locations.']]);
+        $locationId = (int) $locationId;
+    }
+
+    $db->beginTransaction();
+    try {
+        $profile = $db->prepare('SELECT user_id FROM seller_profiles WHERE user_id = ? FOR UPDATE');
+        $profile->execute([$sellerId]);
+        if (!$profile->fetchColumn()) {
+            $db->rollBack();
+            errorResponse('Save your store profile before selecting a primary pickup location.', 409, ['code' => 'seller_profile_required']);
+        }
+
+        if ($locationId !== null) {
+            $locationStmt = $db->prepare(
+                "SELECT id, locality_entity_id, barangay_entity_id FROM fulfillment_locations
+                 WHERE id = ? AND owner_type = 'seller' AND seller_id = ? AND status = 'active'
+                 LIMIT 1 FOR UPDATE"
+            );
+            $locationStmt->execute([$locationId, $sellerId]);
+            $location = $locationStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$location || !fulfillmentLocationHasActiveLocality($db, $location)) {
+                $db->rollBack();
+                errorResponse('Choose an active pickup location that you own and that uses a current reviewed PSGC locality.', 422, ['code' => 'invalid_primary_location']);
+            }
+        }
+
+        $update = $db->prepare('UPDATE seller_profiles SET primary_fulfillment_location_id = ?, updated_at = NOW() WHERE user_id = ?');
+        $update->execute([$locationId, $sellerId]);
+        recordAdminAudit($db, (int) $_SESSION['user_id'], 'seller_profile.primary_location', 'seller_profile', $sellerId, ['primary_location_id' => $locationId]);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+
+    successResponse(['message' => $locationId === null ? 'Primary pickup location cleared.' : 'Primary pickup location updated.', 'primary_location_id' => $locationId]);
+}
+
+function sellerProfileExists(PDO $db, ?int $sellerId): bool {
+    $stmt = $db->prepare('SELECT 1 FROM seller_profiles WHERE user_id = ? LIMIT 1');
+    $stmt->execute([$sellerId]);
+    return $stmt->fetchColumn() !== false;
 }
 
 function locationText(mixed $value, string $label, int $maximum): string {

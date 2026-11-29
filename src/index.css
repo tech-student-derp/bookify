@@ -154,6 +154,7 @@ body {
 
 /* ─── Reduced motion: slow the typewriter cursor blink ───── */
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   .typewriter-cursor { animation-duration: 1.4s !important; }
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .section-fade-in > div > * { opacity: 1 !important; transform: none !important; transition: none !important; }

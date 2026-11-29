@@ -1,6 +1,7 @@
 import { type FC } from 'react';
 import { Link } from 'react-router-dom';
 import type { User } from '../../types/auth';
+import AccountAvatar from '../../components/AccountAvatar';
 
 export type DashboardTab = 'overview' | 'orders' | 'wishlist' | 'settings';
 
@@ -10,6 +11,8 @@ interface DashboardSidebarProps {
   onSelectTab: (tab: DashboardTab) => void;
   isOpen: boolean;
   onClose: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onLogout: () => void;
 }
 
@@ -19,10 +22,10 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
   onSelectTab,
   isOpen,
   onClose,
+  collapsed,
+  onToggleCollapsed,
   onLogout,
 }) => {
-  const initials = `${user.first_name?.[0] ?? ''}${user.last_name?.[0] ?? ''}`.toUpperCase() || 'U';
-
   const buyerNav = [
     {
       id: 'overview' as DashboardTab,
@@ -88,9 +91,8 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`customer-dashboard-sidebar ${isOpen ? 'translate-x-0 is-open' : '-translate-x-full lg:translate-x-0'}`}
+        className={`customer-dashboard-sidebar ${collapsed ? 'is-collapsed' : ''} ${isOpen ? 'translate-x-0 is-open' : '-translate-x-full lg:translate-x-0'}`}
         style={{
-          width: '260px',
           height: '100svh',
           position: 'fixed',
           top: 0,
@@ -101,7 +103,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
           display: 'flex',
           flexDirection: 'column',
           fontFamily: "'Inter', Arial, sans-serif",
-          transition: 'transform 0.25s ease-in-out',
+          transition: 'transform 0.25s ease-in-out, width 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
           transform: isOpen ? 'translateX(0)' : undefined,
         }}
       >
@@ -117,8 +119,15 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
             flexShrink: 0,
           }}
         >
-          <Link
-            to="/"
+          <button
+            type="button"
+            onClick={() => {
+              if (window.matchMedia('(min-width: 1024px)').matches) onToggleCollapsed();
+              else onClose();
+            }}
+            aria-label={window.matchMedia('(min-width: 1024px)').matches ? (collapsed ? 'Expand dashboard sidebar' : 'Collapse dashboard sidebar') : 'Close navigation'}
+            aria-expanded={window.matchMedia('(min-width: 1024px)').matches ? !collapsed : isOpen}
+            className="dashboard-sidebar-brand-toggle"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -147,34 +156,14 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
                 <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
               </svg>
             </span>
-            Bookify
-          </Link>
-
-          {/* Close button on mobile */}
-          <button
-            onClick={onClose}
-            aria-label="Close navigation"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              padding: '6px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-            className="lg:hidden"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <span className="dashboard-sidebar-brand-label">Bookify</span>
           </button>
+
         </div>
 
         {/* User Mini Card */}
         <div
+          className="dashboard-sidebar-user-card"
           style={{
             padding: '16px 20px',
             borderBottom: '1px solid var(--border)',
@@ -185,24 +174,8 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
             flexShrink: 0,
           }}
         >
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))',
-              color: 'white',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-              flexShrink: 0,
-            }}
-          >
-            {initials}
-          </div>
-          <div style={{ overflow: 'hidden', flex: 1 }}>
+          <AccountAvatar user={user} size="medium" />
+          <div className="dashboard-sidebar-user-copy" style={{ overflow: 'hidden', flex: 1 }}>
             <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {user.first_name} {user.last_name}
             </div>
@@ -230,6 +203,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
 
         {/* Navigation Menus (Scrollable) */}
         <div
+          className="dashboard-sidebar-scroll"
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -242,6 +216,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
           {/* Buyer Navigation Section */}
           <div>
             <div
+              className="dashboard-sidebar-section-label"
               style={{
                 fontSize: '0.68rem',
                 fontWeight: 600,
@@ -259,6 +234,10 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
                 return (
                   <button
                     key={item.id}
+                    className="dashboard-sidebar-nav-item"
+                    title={item.label}
+                    data-tooltip={item.label}
+                    aria-label={item.label}
                     onClick={() => {
                       onSelectTab(item.id);
                       onClose();
@@ -291,7 +270,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
                     <span style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)', display: 'flex' }}>
                       {item.icon}
                     </span>
-                    {item.label}
+                    <span className="dashboard-sidebar-nav-label">{item.label}</span>
                   </button>
                 );
               })}
@@ -299,6 +278,10 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
               {/* Browse Books Link */}
               <a
                 href="/#explore"
+                className="dashboard-sidebar-nav-item"
+                title="Browse Marketplace"
+                data-tooltip="Browse Marketplace"
+                aria-label="Browse Marketplace"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -326,7 +309,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
                     <line x1="21" y1="21" x2="16.65" y2="16.65" />
                   </svg>
                 </span>
-                Browse Marketplace
+                <span className="dashboard-sidebar-nav-label">Browse Marketplace</span>
               </a>
             </div>
           </div>
@@ -334,6 +317,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
           {user.role === 'seller' && (
             <div>
               <div
+                className="dashboard-sidebar-section-label"
                 style={{
                   fontSize: '0.68rem',
                   fontWeight: 600,
@@ -347,6 +331,10 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
               </div>
               <Link
                 to="/seller/overview"
+                className="dashboard-sidebar-nav-item"
+                title="Seller Dashboard"
+                data-tooltip="Seller Dashboard"
+                aria-label="Seller Dashboard"
                 onClick={onClose}
                 style={{
                   width: '100%',
@@ -368,7 +356,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
                   <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
                   <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                 </svg>
-                Seller Dashboard
+                <span className="dashboard-sidebar-nav-label">Seller Dashboard</span>
               </Link>
             </div>
           )}
@@ -376,6 +364,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
 
         {/* Sidebar Footer */}
         <div
+          className="dashboard-sidebar-footer"
           style={{
             padding: '16px 20px',
             borderTop: '1px solid var(--border)',
@@ -385,28 +374,12 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
             flexShrink: 0,
           }}
         >
-          {user.role === 'customer' && (
-            <Link
-              to="/seller-application"
-              style={{
-                display: 'block',
-                textAlign: 'center',
-                padding: '8px 12px',
-                borderRadius: '6px',
-                background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))',
-                color: 'white',
-                fontSize: '0.78rem',
-                fontWeight: 600,
-                textDecoration: 'none',
-                letterSpacing: '0.02em',
-              }}
-            >
-              Apply as Seller
-            </Link>
-          )}
-
           <button
             onClick={onLogout}
+            className="dashboard-sidebar-nav-item dashboard-sidebar-logout"
+            title="Log Out"
+            data-tooltip="Log Out"
+            aria-label="Log Out"
             style={{
               width: '100%',
               display: 'flex',
@@ -438,7 +411,7 @@ export const DashboardSidebar: FC<DashboardSidebarProps> = ({
               <polyline points="16 17 21 12 16 7" />
               <line x1="21" y1="12" x2="9" y2="12" />
             </svg>
-            Log Out
+            <span className="dashboard-sidebar-nav-label">Log Out</span>
           </button>
         </div>
       </aside>

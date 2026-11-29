@@ -97,6 +97,11 @@ function handleSaveProfile(PDO $db, int $sellerId, array $sellerUser): never {
     }
 
     $body = getJsonBody();
+    $legacyPickupFields = [
+        'pickup_address_line', 'pickup_barangay', 'pickup_city', 'pickup_province',
+        'pickup_region', 'pickup_postal_code', 'pickup_contact',
+    ];
+    $hasLegacyPickupPayload = count(array_intersect($legacyPickupFields, array_keys($body))) > 0;
     $errors = [];
 
     // 1. Store Name (Required)
@@ -202,51 +207,30 @@ function handleSaveProfile(PDO $db, int $sellerId, array $sellerUser): never {
         $exists = (bool) $checkStmt->fetchColumn();
 
         if ($exists) {
-            $stmt = $db->prepare(
-                'UPDATE seller_profiles SET
-                    store_name = ?,
-                    bio = ?,
-                    pickup_address_line = ?,
-                    pickup_barangay = ?,
-                    pickup_city = ?,
-                    pickup_province = ?,
-                    pickup_region = ?,
-                    pickup_postal_code = ?,
-                    pickup_contact = ?,
-                    updated_at = NOW()
-                 WHERE user_id = ?'
-            );
-            $stmt->execute([
-                $storeName,
-                $bio,
-                $pickupAddress,
-                $pickupBarangay,
-                $pickupCity,
-                $pickupProvince,
-                $pickupRegion,
-                $pickupPostal,
-                $pickupContact,
-                $sellerId,
-            ]);
+            if ($hasLegacyPickupPayload) {
+                $stmt = $db->prepare(
+                    'UPDATE seller_profiles SET
+                        store_name = ?, bio = ?, pickup_address_line = ?, pickup_barangay = ?, pickup_city = ?,
+                        pickup_province = ?, pickup_region = ?, pickup_postal_code = ?, pickup_contact = ?, updated_at = NOW()
+                     WHERE user_id = ?'
+                );
+                $stmt->execute([$storeName, $bio, $pickupAddress, $pickupBarangay, $pickupCity, $pickupProvince, $pickupRegion, $pickupPostal, $pickupContact, $sellerId]);
+            } else {
+                $stmt = $db->prepare('UPDATE seller_profiles SET store_name = ?, bio = ?, updated_at = NOW() WHERE user_id = ?');
+                $stmt->execute([$storeName, $bio, $sellerId]);
+            }
         } else {
-            $stmt = $db->prepare(
-                'INSERT INTO seller_profiles
-                    (user_id, store_name, bio, pickup_address_line, pickup_barangay, pickup_city, pickup_province, pickup_region, pickup_postal_code, pickup_contact, created_at, updated_at)
-                 VALUES
-                    (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
-            );
-            $stmt->execute([
-                $sellerId,
-                $storeName,
-                $bio,
-                $pickupAddress,
-                $pickupBarangay,
-                $pickupCity,
-                $pickupProvince,
-                $pickupRegion,
-                $pickupPostal,
-                $pickupContact,
-            ]);
+            if ($hasLegacyPickupPayload) {
+                $stmt = $db->prepare(
+                    'INSERT INTO seller_profiles
+                        (user_id, store_name, bio, pickup_address_line, pickup_barangay, pickup_city, pickup_province, pickup_region, pickup_postal_code, pickup_contact, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
+                );
+                $stmt->execute([$sellerId, $storeName, $bio, $pickupAddress, $pickupBarangay, $pickupCity, $pickupProvince, $pickupRegion, $pickupPostal, $pickupContact]);
+            } else {
+                $stmt = $db->prepare('INSERT INTO seller_profiles (user_id, store_name, bio, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())');
+                $stmt->execute([$sellerId, $storeName, $bio]);
+            }
         }
 
         // Update user contact_number if user has none and pickup_contact was provided

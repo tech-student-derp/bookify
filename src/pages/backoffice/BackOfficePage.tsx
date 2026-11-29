@@ -5,8 +5,13 @@ import { getAdminOverview, type AdminOverview } from '../../services/adminApi';
 import { ListingsManagement, SellerManagement, StaffManagement, UsersManagement } from './ManagementSections';
 import { DeliveriesManagement, OrdersManagement, RefundsManagement } from './OperationsSections';
 import NotificationCenter from '../../components/NotificationCenter';
+import AccountAvatar from '../../components/AccountAvatar';
 import { ActivityFeed, AuditLogManagement, ReportsManagement, SettingsManagement } from './Phase4Sections';
 import FulfillmentLocationsManagement from './FulfillmentLocationsManagement';
+import ThemeToggle from '../../components/ThemeToggle';
+import { useTheme } from '../../hooks/useTheme';
+import { useDashboardSidebarPreference } from '../../hooks/useDashboardSidebarPreference';
+import { useSmoothDashboardScroll } from '../../hooks/useSmoothDashboardScroll';
 
 type Audience = 'admin' | 'staff';
 
@@ -60,15 +65,18 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const { resolvedScheme, toggle: toggleTheme } = useTheme();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { collapsed: sidebarCollapsed, toggleCollapsed: toggleSidebarCollapsed } = useDashboardSidebarPreference();
   const isAdmin = user?.role === 'admin';
   const basePath = audience === 'admin' ? '/admin' : '/staff';
   const section = location.pathname.slice(basePath.length).replace(/^\/+/, '').split('/')[0] || '';
   const nav = isAdmin && audience === 'admin' ? adminNav : staffNav;
   const title = nav.find((item) => item.path === section)?.label ?? 'Workspace';
+  useSmoothDashboardScroll(location.pathname);
 
   useEffect(() => {
     let alive = true;
@@ -110,32 +118,32 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
   const cards = isAdmin ? adminCards : staffCards;
 
   return (
-    <div className="bo-shell">
+    <div className="bo-shell" data-sidebar-collapsed={sidebarCollapsed}>
       {sidebarOpen && <button className="bo-mobile-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`bo-sidebar${sidebarOpen ? ' is-open' : ''}`}>
-        <Link to={basePath} className="bo-brand"><span className="bo-brand-mark">b</span><span>Bookify <small>OPERATIONS</small></span></Link>
+      <aside className={`bo-sidebar${sidebarCollapsed ? ' is-collapsed' : ''}${sidebarOpen ? ' is-open' : ''}`}>
+        <button type="button" className="bo-brand" onClick={() => { if (window.matchMedia('(min-width: 761px)').matches) toggleSidebarCollapsed(); else setSidebarOpen(false); }} aria-label={window.matchMedia('(min-width: 761px)').matches ? (sidebarCollapsed ? 'Expand dashboard sidebar' : 'Collapse dashboard sidebar') : 'Close navigation'} aria-expanded={window.matchMedia('(min-width: 761px)').matches ? !sidebarCollapsed : sidebarOpen}><span className="bo-brand-mark">b</span><span className="bo-brand-copy">Bookify <small>OPERATIONS</small></span></button>
         <div className="bo-workspace-label">WORKSPACE</div>
-        <div className="bo-workspace-name"><span className="bo-workspace-avatar">{audience === 'admin' ? 'A' : 'S'}</span><span>{audience === 'admin' ? 'Administration' : 'Staff workspace'}<small>{audience === 'admin' ? 'Bookify back office' : 'Operations team'}</small></span><span className="bo-chevron" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg></span></div>
+        <div className="bo-workspace-name"><span className="bo-workspace-avatar">{audience === 'admin' ? 'A' : 'S'}</span><span className="bo-workspace-copy">{audience === 'admin' ? 'Administration' : 'Staff workspace'}<small>{audience === 'admin' ? 'Bookify back office' : 'Operations team'}</small></span><span className="bo-chevron" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg></span></div>
         <nav className="bo-nav" aria-label="Back-office navigation">
           <div className="bo-nav-label">MANAGE</div>
           {nav.map((item) => {
             const active = item.path === section;
             const path = item.path ? `${basePath}/${item.path}` : basePath;
             return item.available ? (
-              <Link key={item.label} to={path} className={`bo-nav-item${active ? ' active' : ''}`} onClick={() => setSidebarOpen(false)}><span className="bo-nav-icon"><BackOfficeNavIcon kind={item.icon} /></span><span>{item.label}</span>{active && <i />}</Link>
+              <Link key={item.label} to={path} className={`bo-nav-item${active ? ' active' : ''}`} title={item.label} data-tooltip={item.label} aria-label={item.label} onClick={() => setSidebarOpen(false)}><span className="bo-nav-icon"><BackOfficeNavIcon kind={item.icon} /></span><span className="bo-nav-label-text">{item.label}</span>{active && <i />}</Link>
             ) : (
-              <div key={item.label} className="bo-nav-item is-disabled" aria-disabled="true" title="This module is not available yet"><span className="bo-nav-icon"><BackOfficeNavIcon kind={item.icon} /></span><span>{item.label}</span><small>Later</small></div>
+              <div key={item.label} className="bo-nav-item is-disabled" aria-disabled="true" title={`${item.label} — This module is not available yet`} data-tooltip={item.label}><span className="bo-nav-icon"><BackOfficeNavIcon kind={item.icon} /></span><span className="bo-nav-label-text">{item.label}</span><small>Later</small></div>
             );
           })}
         </nav>
-        <div className="bo-sidebar-footer"><span className="bo-status-dot" />Secure staff workspace<span className="bo-version">PH · Bookify</span></div>
+        <div className="bo-sidebar-footer"><span className="bo-status-dot" /><span className="bo-footer-copy">Secure staff workspace<span className="bo-version">PH · Bookify</span></span></div>
       </aside>
 
       <div className="bo-main">
         <header className="bo-topbar">
           <button className="bo-menu-toggle" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
           <div className="bo-breadcrumb"><span>Bookify</span><b>/</b><strong>{title}</strong></div>
-          <div className="bo-top-actions"><span className="bo-live-status"><i /> Workspace</span><NotificationCenter /><button className="bo-profile-button" onClick={signOut} title="Sign out"><span className="bo-profile-avatar">{user?.first_name?.slice(0, 1) ?? 'U'}</span><span className="bo-profile-name">{user?.first_name} {user?.last_name}<small>{user?.role}</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6" /></svg></button></div>
+          <div className="bo-top-actions"><span className="bo-live-status"><i /> Workspace</span><ThemeToggle resolvedScheme={resolvedScheme} onToggle={toggleTheme} /><NotificationCenter /><button className="bo-profile-button" onClick={signOut} title="Sign out"><AccountAvatar user={user ?? null} /><span className="bo-profile-name">{user?.first_name} {user?.last_name}<small>{user?.role}</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6" /></svg></button></div>
         </header>
 
         <main className="bo-content">

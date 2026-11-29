@@ -1,11 +1,14 @@
 import { type FC, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import AccountAvatar from '../../components/AccountAvatar';
 import type { User } from '../../types/auth';
 
 interface SellerSidebarProps {
   user: User;
   isOpen: boolean;
   onClose: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onLogout: () => void;
 }
 
@@ -19,12 +22,12 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
   user,
   isOpen,
   onClose,
+  collapsed,
+  onToggleCollapsed,
   onLogout,
 }) => {
   const location = useLocation();
   const currentPath = location.pathname;
-
-  const initials = `${user.first_name?.[0] ?? ''}${user.last_name?.[0] ?? ''}`.toUpperCase() || 'S';
 
   const navItems: NavItem[] = [
     {
@@ -113,7 +116,6 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
       {/* Sidebar Container */}
       <aside
         style={{
-          width: '260px',
           height: '100svh',
           position: 'fixed',
           top: 0,
@@ -124,9 +126,9 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
           display: 'flex',
           flexDirection: 'column',
           fontFamily: "'Geist Mono', monospace",
-          transition: 'transform 0.25s ease-in-out',
+          transition: 'transform 0.25s ease-in-out, width 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className={isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+        className={`seller-sidebar ${collapsed ? 'is-collapsed' : ''} ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Header */}
         <div
@@ -140,9 +142,15 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
             flexShrink: 0,
           }}
         >
-          <Link
-            to="/seller/overview"
-            onClick={onClose}
+          <button
+            type="button"
+            onClick={() => {
+              if (window.matchMedia('(min-width: 1024px)').matches) onToggleCollapsed();
+              else onClose();
+            }}
+            aria-label={window.matchMedia('(min-width: 1024px)').matches ? (collapsed ? 'Expand dashboard sidebar' : 'Collapse dashboard sidebar') : 'Close navigation'}
+            aria-expanded={window.matchMedia('(min-width: 1024px)').matches ? !collapsed : isOpen}
+            className="seller-sidebar-brand-toggle"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -171,36 +179,16 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
                 <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
               </svg>
             </span>
-            <span>
+            <span className="seller-sidebar-brand-copy">
               Bookify <small style={{ display: 'block', fontSize: '0.62rem', fontWeight: 600, color: 'var(--accent)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>SELLER HUB</small>
             </span>
-          </Link>
-
-          {/* Close button on mobile */}
-          <button
-            onClick={onClose}
-            aria-label="Close navigation"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              padding: '6px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-            className="lg:hidden"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
           </button>
+
         </div>
 
         {/* Merchant Info Banner */}
         <div
+          className="seller-sidebar-user-card"
           style={{
             padding: '14px 20px',
             borderBottom: '1px solid var(--border)',
@@ -211,24 +199,8 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
             flexShrink: 0,
           }}
         >
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))',
-              color: 'white',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-              flexShrink: 0,
-            }}
-          >
-            {initials}
-          </div>
-          <div style={{ overflow: 'hidden', flex: 1 }}>
+          <AccountAvatar user={user} size="medium" className="seller-sidebar-avatar" />
+          <div className="seller-sidebar-user-copy" style={{ overflow: 'hidden', flex: 1 }}>
             <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {user.first_name} {user.last_name}
             </div>
@@ -256,6 +228,7 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
 
         {/* Navigation Section */}
         <nav
+          className="seller-sidebar-scroll"
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -267,6 +240,7 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
           aria-label="Seller workspace navigation"
         >
           <div
+            className="seller-sidebar-section-label"
             style={{
               fontSize: '0.65rem',
               fontWeight: 600,
@@ -285,6 +259,10 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
               <Link
                 key={item.path}
                 to={item.path}
+                className="seller-sidebar-nav-item"
+                title={item.label}
+                data-tooltip={item.label}
+                aria-label={item.label}
                 onClick={onClose}
                 style={{
                   width: '100%',
@@ -307,7 +285,7 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
                   <span style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)', display: 'flex' }}>
                     {item.icon}
                   </span>
-                  <span>{item.label}</span>
+                  <span className="seller-sidebar-nav-label">{item.label}</span>
                 </div>
               </Link>
             );
@@ -316,6 +294,7 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
 
         {/* Sidebar Footer */}
         <div
+          className="seller-sidebar-footer"
           style={{
             padding: '14px 16px',
             borderTop: '1px solid var(--border)',
@@ -329,6 +308,10 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
           {/* Customer / Marketplace Switcher */}
           <Link
             to="/books"
+            className="seller-sidebar-nav-item"
+            title="Return to Marketplace"
+            data-tooltip="Return to Marketplace"
+            aria-label="Return to Marketplace"
             onClick={onClose}
             style={{
               display: 'flex',
@@ -346,11 +329,15 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
-            Return to Marketplace
+            <span className="seller-sidebar-nav-label">Return to Marketplace</span>
           </Link>
 
           <Link
             to="/dashboard"
+            className="seller-sidebar-nav-item"
+            title="Buyer Portal"
+            data-tooltip="Buyer Portal"
+            aria-label="Buyer Portal"
             onClick={onClose}
             style={{
               display: 'flex',
@@ -368,12 +355,16 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
               <circle cx="12" cy="7" r="4" />
             </svg>
-            Buyer Portal
+            <span className="seller-sidebar-nav-label">Buyer Portal</span>
           </Link>
 
           {/* Logout */}
           <button
             onClick={onLogout}
+            className="seller-sidebar-nav-item seller-sidebar-logout"
+            title="Log Out"
+            data-tooltip="Log Out"
+            aria-label="Log Out"
             style={{
               width: '100%',
               display: 'flex',
@@ -397,7 +388,7 @@ export const SellerSidebar: FC<SellerSidebarProps> = ({
               <polyline points="16 17 21 12 16 7" />
               <line x1="21" y1="12" x2="9" y2="12" />
             </svg>
-            Log Out
+            <span className="seller-sidebar-nav-label">Log Out</span>
           </button>
         </div>
       </aside>

@@ -3,6 +3,9 @@ import { Outlet } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { SellerSidebar } from './SellerSidebar';
 import { SellerHeader } from './SellerHeader';
+import { useDashboardSidebarPreference } from '../../hooks/useDashboardSidebarPreference';
+import { useLocation } from 'react-router-dom';
+import { useSmoothDashboardScroll } from '../../hooks/useSmoothDashboardScroll';
 
 interface SellerLayoutProps {
   resolvedScheme: 'light' | 'dark';
@@ -14,7 +17,10 @@ export const SellerLayout: FC<SellerLayoutProps> = ({
   onToggleTheme,
 }) => {
   const { user, logout } = useAuth();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { collapsed: sidebarCollapsed, toggleCollapsed: toggleSidebarCollapsed } = useDashboardSidebarPreference();
+  useSmoothDashboardScroll(location.pathname);
 
   // Fallback safety if auth is resolving (handled primarily by ProtectedRoute)
   if (!user) {
@@ -22,17 +28,19 @@ export const SellerLayout: FC<SellerLayoutProps> = ({
   }
 
   return (
-    <div className="seller-workspace min-h-screen bg-[var(--bg)] text-[var(--text)] transition-colors duration-200">
+    <div className="seller-workspace min-h-screen bg-[var(--bg)] text-[var(--text)] transition-colors duration-200" data-sidebar-collapsed={sidebarCollapsed}>
       {/* Dedicated Seller Sidebar (Desktop fixed 260px, Mobile drawer) */}
       <SellerSidebar
         user={user}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebarCollapsed}
         onLogout={logout}
       />
 
       {/* Main Content Area — offset by 260px on desktop */}
-      <div className="lg:pl-[260px] min-h-screen flex flex-col">
+      <div className="seller-dashboard-main min-h-screen flex flex-col">
         {/* Sticky Top Header */}
         <SellerHeader
           user={user}

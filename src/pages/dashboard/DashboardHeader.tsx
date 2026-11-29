@@ -4,6 +4,7 @@ import type { User } from '../../types/auth';
 import type { DashboardTab } from './DashboardSidebar';
 import ThemeToggle from '../../components/ThemeToggle';
 import NotificationCenter from '../../components/NotificationCenter';
+import AccountAvatar from '../../components/AccountAvatar';
 
 interface DashboardHeaderProps {
   user: User;
@@ -27,8 +28,6 @@ export const DashboardHeader: FC<DashboardHeaderProps> = ({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownTriggerRef = useRef<HTMLButtonElement>(null);
-
-  const initials = `${user.first_name?.[0] ?? ''}${user.last_name?.[0] ?? ''}`.toUpperCase() || 'U';
 
   const tabLabels: Record<DashboardTab, string> = {
     overview: 'Overview',
@@ -207,23 +206,7 @@ export const DashboardHeader: FC<DashboardHeaderProps> = ({
             onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
             onMouseLeave={(e) => { if (!dropdownOpen) e.currentTarget.style.borderColor = 'var(--border)'; }}
           >
-            <div
-              id="dashboard-account-menu"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                background: 'linear-gradient(135deg, var(--green-500), var(--blue-500))',
-                color: 'white',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: 700,
-                fontSize: '0.75rem',
-              }}
-            >
-              {initials}
-            </div>
+            <AccountAvatar user={user} size="compact" />
             <span style={{ fontSize: '0.82rem', fontWeight: 600 }} className="hidden sm:inline">
               {user.first_name}
             </span>

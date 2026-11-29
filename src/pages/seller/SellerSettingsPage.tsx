@@ -1,6 +1,9 @@
 import { type FC, useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { BannerCropEditor } from '../../components/BannerCropEditor';
+import AccountAvatar from '../../components/AccountAvatar';
+import { useAuth } from '../../contexts/AuthContext';
+import { removeAccountAvatar, uploadAccountAvatar } from '../../services/avatarApi';
 import {
   getSellerProfile,
   saveSellerProfile,
@@ -12,81 +15,27 @@ import {
   type SaveProfilePayload,
   type ApiErrorResponse,
 } from '../../services/sellerProfileApi';
+import {
+  getSellerPrimaryLocation,
+  listSellerLocations,
+  locationErrorMessage,
+  setSellerPrimaryLocation,
+  type FulfillmentLocation,
+  LocationApiError,
+} from '../../services/fulfillmentLocationApi';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
 interface FormData {
   store_name: string;
   bio: string;
-  pickup_address_line: string;
-  pickup_barangay: string;
-  pickup_city: string;
-  pickup_province: string;
-  pickup_region: string;
-  pickup_postal_code: string;
-  pickup_contact: string;
 }
 
 type FormErrors = Partial<Record<keyof FormData, string>>;
-type PickupField = 'pickup_address_line' | 'pickup_barangay' | 'pickup_city' | 'pickup_province' | 'pickup_region' | 'pickup_postal_code';
-type PickupSuggestion = Partial<Pick<FormData, PickupField>>;
-
-const pickupFields: PickupField[] = [
-  'pickup_address_line',
-  'pickup_barangay',
-  'pickup_city',
-  'pickup_province',
-  'pickup_region',
-  'pickup_postal_code',
-];
-
-interface PhotonResponse {
-  features?: Array<{ properties?: Record<string, unknown> }>;
-}
-
-function firstText(...values: unknown[]): string | undefined {
-  return values.find((value): value is string => typeof value === 'string' && value.trim() !== '')?.trim();
-}
-
-function pickupSuggestionFromPhoton(properties: Record<string, unknown>): PickupSuggestion {
-  const street = firstText(properties.street, properties.road);
-  const houseNumber = firstText(properties.housenumber);
-  return {
-    ...(street ? { pickup_address_line: [houseNumber, street].filter(Boolean).join(' ') } : {}),
-    ...((firstText(properties.suburb, properties.neighbourhood, properties.district, properties.quarter))
-      ? { pickup_barangay: firstText(properties.suburb, properties.neighbourhood, properties.district, properties.quarter) }
-      : {}),
-    ...((firstText(properties.city, properties.town, properties.municipality, properties.village, properties.locality))
-      ? { pickup_city: firstText(properties.city, properties.town, properties.municipality, properties.village, properties.locality) }
-      : {}),
-    ...((firstText(properties.county, properties.state_district))
-      ? { pickup_province: firstText(properties.county, properties.state_district) }
-      : {}),
-    ...(firstText(properties.state) ? { pickup_region: firstText(properties.state) } : {}),
-    ...(firstText(properties.postcode) ? { pickup_postal_code: firstText(properties.postcode) } : {}),
-  };
-}
-
-function geolocationErrorMessage(error: GeolocationPositionError): string {
-  if (error.code === error.PERMISSION_DENIED) {
-    return 'Location permission was denied or cancelled. You can allow it in your browser settings and try again, or enter the pickup address manually.';
-  }
-  if (error.code === error.POSITION_UNAVAILABLE) {
-    return 'Your approximate location is unavailable right now. Please enter the pickup address manually.';
-  }
-  return 'The location request timed out. Please try again when ready, or enter the pickup address manually.';
-}
 
 const emptyForm: FormData = {
   store_name: '',
   bio: '',
-  pickup_address_line: '',
-  pickup_barangay: '',
-  pickup_city: '',
-  pickup_province: '',
-  pickup_region: '',
-  pickup_postal_code: '',
-  pickup_contact: '',
 };
 
 function profileToForm(profile: SellerProfile | null): FormData {
@@ -94,19 +43,13 @@ function profileToForm(profile: SellerProfile | null): FormData {
   return {
     store_name: profile.store_name ?? '',
     bio: profile.bio ?? '',
-    pickup_address_line: profile.pickup_address_line ?? '',
-    pickup_barangay: profile.pickup_barangay ?? '',
-    pickup_city: profile.pickup_city ?? '',
-    pickup_province: profile.pickup_province ?? '',
-    pickup_region: profile.pickup_region ?? '',
-    pickup_postal_code: profile.pickup_postal_code ?? '',
-    pickup_contact: profile.pickup_contact ?? '',
   };
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 
 export const SellerSettingsPage: FC = () => {
+  const { user, refreshAuth } = useAuth();
   // Loading & state
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -119,54 +62,129 @@ export const SellerSettingsPage: FC = () => {
   const [profile, setProfile] = useState<SellerProfile | null>(null);
   const [form, setForm] = useState<FormData>({ ...emptyForm });
   const [errors, setErrors] = useState<FormErrors>({});
+  const [primaryLocationId, setPrimaryLocationId] = useState<number | null>(null);
+  const [primaryHasProfile, setPrimaryHasProfile] = useState(false);
+  const [activeFulfillmentLocations, setActiveFulfillmentLocations] = useState<FulfillmentLocation[]>([]);
+  const [primaryLoading, setPrimaryLoading] = useState(true);
+  const [primarySaving, setPrimarySaving] = useState(false);
+  const [primaryError, setPrimaryError] = useState<string | null>(null);
+  const [primaryNotice, setPrimaryNotice] = useState<string | null>(null);
 
   // Image uploads
   const [logoPath, setLogoPath] = useState<string | null>(null);
   const [bannerPath, setBannerPath] = useState<string | null>(null);
+  const [avatarDraft, setAvatarDraft] = useState<File | null>(null);
+  const [avatarDraftUrl, setAvatarDraftUrl] = useState<string | null>(null);
+  const [avatarRemovalPending, setAvatarRemovalPending] = useState(false);
   const [bannerDraft, setBannerDraft] = useState<File | null>(null);
+  const [bannerCropFile, setBannerCropFile] = useState<File | null>(null);
+  const [bannerDraftUrl, setBannerDraftUrl] = useState<string | null>(null);
+  const [bannerRemovalPending, setBannerRemovalPending] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
-  const [locatingPickup, setLocatingPickup] = useState(false);
-  const [locationNotice, setLocationNotice] = useState<string | null>(null);
-  const [pickupSuggestion, setPickupSuggestion] = useState<PickupSuggestion | null>(null);
-  const [appliedLocationSuggestion, setAppliedLocationSuggestion] = useState(false);
-  const [locationSuggestionConfirmed, setLocationSuggestionConfirmed] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const avatarDraftUrlRef = useRef<string | null>(null);
+  const bannerDraftUrlRef = useRef<string | null>(null);
+  const saveInProgressRef = useRef(false);
+  const profileRequestIdRef = useRef(0);
+  const primaryRequestIdRef = useRef(0);
 
   // ── Load profile ─────────────────────────────────────────────────────────
 
+  const applyProfile = useCallback((data: Awaited<ReturnType<typeof getSellerProfile>>) => {
+    setHasProfile(data.has_profile);
+    setProfile(data.profile);
+    setForm(profileToForm(data.profile));
+    setLogoPath(data.profile?.logo_path ?? null);
+    setBannerPath(data.profile?.banner_path ?? null);
+  }, []);
+
   const loadProfile = useCallback(async () => {
+    const requestId = ++profileRequestIdRef.current;
     try {
-      setLoading(true);
-      setLoadError(null);
       const data = await getSellerProfile();
-      setHasProfile(data.has_profile);
-      setProfile(data.profile);
-      setForm(profileToForm(data.profile));
-      setLogoPath(data.profile?.logo_path ?? null);
-      setBannerPath(data.profile?.banner_path ?? null);
+      if (requestId !== profileRequestIdRef.current) return;
+      applyProfile(data);
     } catch (err: unknown) {
+      if (requestId !== profileRequestIdRef.current) return;
       const apiErr = err as ApiErrorResponse;
       setLoadError(apiErr?.message ?? 'Failed to load store profile.');
     } finally {
-      setLoading(false);
+      if (requestId === profileRequestIdRef.current) setLoading(false);
     }
-  }, []);
+  }, [applyProfile]);
 
   useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
+    let active = true;
+    const requestId = ++profileRequestIdRef.current;
+    void getSellerProfile()
+      .then((data) => {
+        if (active && requestId === profileRequestIdRef.current) applyProfile(data);
+      })
+      .catch((err: unknown) => {
+        if (!active || requestId !== profileRequestIdRef.current) return;
+        const apiErr = err as ApiErrorResponse;
+        setLoadError(apiErr?.message ?? 'Failed to load store profile.');
+      })
+      .finally(() => {
+        if (active && requestId === profileRequestIdRef.current) setLoading(false);
+      });
+    return () => {
+      active = false;
+      if (requestId === profileRequestIdRef.current) profileRequestIdRef.current += 1;
+    };
+  }, [applyProfile]);
+
+  useEffect(() => {
+    let active = true;
+    const requestId = ++primaryRequestIdRef.current;
+    void Promise.all([listSellerLocations(true), getSellerPrimaryLocation()])
+      .then(([locations, primary]) => {
+        if (!active || requestId !== primaryRequestIdRef.current) return;
+        setActiveFulfillmentLocations(locations);
+        setPrimaryLocationId(primary.primary_location_id);
+        setPrimaryHasProfile(primary.has_profile);
+      })
+      .catch((error: unknown) => {
+        if (!active || requestId !== primaryRequestIdRef.current) return;
+        setPrimaryError(error instanceof LocationApiError
+          ? error.message
+          : locationErrorMessage(error, 'Primary pickup location could not be loaded.'));
+      })
+      .finally(() => {
+        if (active && requestId === primaryRequestIdRef.current) setPrimaryLoading(false);
+      });
+    return () => {
+      active = false;
+      if (requestId === primaryRequestIdRef.current) primaryRequestIdRef.current += 1;
+    };
+  }, []);
+
+  const retryProfileLoad = () => {
+    setLoading(true);
+    setLoadError(null);
+    void loadProfile();
+  };
+
+  const replacePreviewUrl = (ref: React.MutableRefObject<string | null>, setUrl: (url: string | null) => void, file: File | null) => {
+    if (ref.current) URL.revokeObjectURL(ref.current);
+    const nextUrl = file ? URL.createObjectURL(file) : null;
+    ref.current = nextUrl;
+    setUrl(nextUrl);
+  };
+
+  useEffect(() => () => {
+    if (avatarDraftUrlRef.current) URL.revokeObjectURL(avatarDraftUrlRef.current);
+    if (bannerDraftUrlRef.current) URL.revokeObjectURL(bannerDraftUrlRef.current);
+  }, []);
 
   // ── Form helpers ─────────────────────────────────────────────────────────
 
   const updateField = (field: keyof FormData, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
-    if (pickupFields.includes(field as PickupField) && appliedLocationSuggestion) {
-      setLocationSuggestionConfirmed(false);
-    }
     // Clear field error on change
     if (errors[field]) {
       setErrors((prev) => {
@@ -193,49 +211,21 @@ export const SellerSettingsPage: FC = () => {
     if (form.bio.length > 5000) {
       e.bio = 'Biography cannot exceed 5,000 characters.';
     }
-    if (form.pickup_address_line.length > 255) {
-      e.pickup_address_line = 'Address line cannot exceed 255 characters.';
-    }
-    if (form.pickup_barangay.length > 120) {
-      e.pickup_barangay = 'Barangay cannot exceed 120 characters.';
-    }
-    if (form.pickup_city.length > 120) {
-      e.pickup_city = 'City cannot exceed 120 characters.';
-    }
-    if (form.pickup_province.length > 120) {
-      e.pickup_province = 'Province cannot exceed 120 characters.';
-    }
-    if (form.pickup_region.length > 120) {
-      e.pickup_region = 'Region cannot exceed 120 characters.';
-    }
-    if (form.pickup_postal_code && form.pickup_postal_code.length > 12) {
-      e.pickup_postal_code = 'Postal code cannot exceed 12 characters.';
-    }
-    if (form.pickup_contact && form.pickup_contact.length > 20) {
-      e.pickup_contact = 'Contact number cannot exceed 20 characters.';
-    }
-    if (form.pickup_contact && !/^(\+?63|0)9\d{9}$/.test(form.pickup_contact.trim())) {
-      if (form.pickup_contact.trim() !== '') {
-        e.pickup_contact = 'Enter a valid Philippine mobile number (e.g. 09171234567).';
-      }
-    }
     return e;
   };
 
   // ── Save profile ─────────────────────────────────────────────────────────
 
   const handleSave = async () => {
+    if (saveInProgressRef.current) return;
+    saveInProgressRef.current = true;
     setSuccessMsg(null);
     setGeneralError(null);
-
-    if (appliedLocationSuggestion && !locationSuggestionConfirmed) {
-      setGeneralError('Review the suggested pickup fields and confirm them before saving.');
-      return;
-    }
 
     const validationErrors = validateForm();
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
+      saveInProgressRef.current = false;
       return;
     }
     setErrors({});
@@ -243,33 +233,101 @@ export const SellerSettingsPage: FC = () => {
     const payload: SaveProfilePayload = {
       store_name: form.store_name.trim(),
       bio: form.bio.trim() || null,
-      pickup_address_line: form.pickup_address_line.trim() || null,
-      pickup_barangay: form.pickup_barangay.trim() || null,
-      pickup_city: form.pickup_city.trim() || null,
-      pickup_province: form.pickup_province.trim() || null,
-      pickup_region: form.pickup_region.trim() || null,
-      pickup_postal_code: form.pickup_postal_code.trim() || null,
-      pickup_contact: form.pickup_contact.trim() || null,
     };
 
+    setSaving(true);
+    const failures: string[] = [];
     try {
-      setSaving(true);
       const data = await saveSellerProfile(payload);
       setProfile(data.profile);
       setHasProfile(true);
       setForm(profileToForm(data.profile));
-      setSuccessMsg(data.message ?? 'Store profile saved successfully.');
-      setAppliedLocationSuggestion(false);
-      setLocationSuggestionConfirmed(false);
+      setPrimaryHasProfile(true);
     } catch (err: unknown) {
       const apiErr = err as ApiErrorResponse;
       if (apiErr?.errors) {
         setErrors(apiErr.errors as FormErrors);
       }
-      setGeneralError(apiErr?.message ?? 'Failed to save profile.');
-    } finally {
-      setSaving(false);
+      failures.push(`Store profile: ${apiErr?.message ?? 'save failed.'}`);
     }
+
+    if (avatarDraft) {
+      try {
+        const result = await uploadAccountAvatar(avatarDraft);
+        const refreshedUser = await refreshAuth();
+        if (!refreshedUser || refreshedUser.avatar_url !== result.avatar_url) {
+          throw new Error('The uploaded picture was not reflected by the authenticated account refresh.');
+        }
+        setAvatarDraft(null);
+        setAvatarRemovalPending(false);
+        replacePreviewUrl(avatarDraftUrlRef, setAvatarDraftUrl, null);
+      } catch (err: unknown) {
+        failures.push(`Profile picture: ${err instanceof Error ? err.message : 'save failed.'}`);
+      }
+    } else if (avatarRemovalPending) {
+      try {
+        await removeAccountAvatar();
+        const refreshedUser = await refreshAuth();
+        if (!refreshedUser || refreshedUser.avatar_url) throw new Error('Avatar removal was not reflected by the account refresh.');
+        setAvatarRemovalPending(false);
+      } catch (err: unknown) {
+        failures.push(`Profile picture: ${err instanceof Error ? err.message : 'removal failed.'}`);
+      }
+    }
+
+    if (bannerDraft) {
+      try {
+        const result = await uploadSellerBanner(bannerDraft);
+        setBannerPath(result.banner_path ?? null);
+        setBannerDraft(null);
+        setBannerRemovalPending(false);
+        replacePreviewUrl(bannerDraftUrlRef, setBannerDraftUrl, null);
+      } catch (err: unknown) {
+        const apiErr = err as ApiErrorResponse;
+        failures.push(`Store banner: ${apiErr?.message ?? 'save failed.'}`);
+      }
+    } else if (bannerRemovalPending) {
+      try {
+        await removeSellerBanner();
+        setBannerPath(null);
+        setBannerRemovalPending(false);
+      } catch (err: unknown) {
+        const apiErr = err as ApiErrorResponse;
+        failures.push(`Store banner: ${apiErr?.message ?? 'removal failed.'}`);
+      }
+    }
+
+    if (failures.length) {
+      setGeneralError(`Some changes were not saved. ${failures.join(' ')}`);
+    } else {
+      setSuccessMsg('Store profile and staged identity changes saved successfully.');
+    }
+    setSaving(false);
+    saveInProgressRef.current = false;
+  };
+
+  const handleAvatarSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setGeneralError(null);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setGeneralError('Profile picture: choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size < 1 || file.size > 5 * 1024 * 1024) {
+      setGeneralError('Profile picture: image must be no larger than 5 MB.');
+      return;
+    }
+    setAvatarDraft(file);
+    setAvatarRemovalPending(false);
+    replacePreviewUrl(avatarDraftUrlRef, setAvatarDraftUrl, file);
+  };
+
+  const handleAvatarRemovalStage = () => {
+    setAvatarDraft(null);
+    replacePreviewUrl(avatarDraftUrlRef, setAvatarDraftUrl, null);
+    setAvatarRemovalPending(Boolean(user?.avatar_url));
   };
 
   // ── Image uploads ────────────────────────────────────────────────────────
@@ -308,85 +366,15 @@ export const SellerSettingsPage: FC = () => {
       setBannerError('Uploaded image cannot exceed 5 MB.');
       return;
     }
-    setBannerDraft(file);
+    setBannerCropFile(file);
   };
 
   const handleBannerConfirm = async (file: File) => {
+    setBannerDraft(file);
+    setBannerCropFile(null);
+    setBannerRemovalPending(false);
+    replacePreviewUrl(bannerDraftUrlRef, setBannerDraftUrl, file);
     setBannerError(null);
-    setUploadingBanner(true);
-    try {
-      const data = await uploadSellerBanner(file);
-      setBannerPath(data.banner_path ?? null);
-      setSuccessMsg(data.message ?? 'Banner uploaded.');
-      setBannerDraft(null);
-    } catch (err: unknown) {
-      const apiErr = err as ApiErrorResponse;
-      const message = apiErr?.message ?? 'Failed to upload banner.';
-      setBannerError(message);
-      throw new Error(message, { cause: err });
-    } finally {
-      setUploadingBanner(false);
-    }
-  };
-
-  const handleUseApproximateLocation = () => {
-    setLocationNotice(null);
-    setPickupSuggestion(null);
-
-    if (!navigator.geolocation) {
-      setLocationNotice('This browser does not provide location assistance. Please enter the pickup address manually.');
-      return;
-    }
-    if (!window.isSecureContext) {
-      setLocationNotice('Location assistance requires a secure page connection (HTTPS). Please enter the pickup address manually on this page.');
-      return;
-    }
-
-    setLocatingPickup(true);
-    navigator.geolocation.getCurrentPosition(async (position) => {
-      // Round coordinates before sending them to the address lookup service. They are not stored in app state.
-      const latitude = (Math.round(position.coords.latitude * 1000) / 1000).toFixed(3);
-      const longitude = (Math.round(position.coords.longitude * 1000) / 1000).toFixed(3);
-      try {
-        const query = new URLSearchParams({ lat: latitude, lon: longitude, lang: 'en', limit: '1' });
-        const response = await fetch(`https://photon.komoot.io/reverse?${query.toString()}`, {
-          headers: { Accept: 'application/json' },
-        });
-        if (!response.ok) throw new Error('The address lookup service is unavailable. Please enter the pickup address manually.');
-
-        const result = await response.json() as PhotonResponse;
-        const properties = result.features?.[0]?.properties;
-        if (!properties) throw new Error('No nearby address suggestion was found. Please enter the pickup address manually.');
-
-        const country = firstText(properties.country)?.toLowerCase();
-        if (!country || !['philippines', 'pilipinas'].includes(country)) {
-          throw new Error('The location lookup did not return a Philippine address. Please enter the pickup address manually.');
-        }
-
-        const suggestion = pickupSuggestionFromPhoton(properties);
-        if (Object.keys(suggestion).length === 0) {
-          throw new Error('No address details were available for this location. Please enter the pickup address manually.');
-        }
-        setPickupSuggestion(suggestion);
-        setLocationNotice('An approximate address suggestion is ready. Review it before adding it to your editable pickup fields.');
-      } catch (error) {
-        setLocationNotice(error instanceof Error ? error.message : 'Location lookup failed. Please enter the pickup address manually.');
-      } finally {
-        setLocatingPickup(false);
-      }
-    }, (error) => {
-      setLocationNotice(geolocationErrorMessage(error));
-      setLocatingPickup(false);
-    }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 30000 });
-  };
-
-  const handleApplyPickupSuggestion = () => {
-    if (!pickupSuggestion) return;
-    setForm((previous) => ({ ...previous, ...pickupSuggestion }));
-    setPickupSuggestion(null);
-    setAppliedLocationSuggestion(true);
-    setLocationSuggestionConfirmed(false);
-    setLocationNotice('Suggestion added to the editable fields. Review each value and confirm below before saving.');
   };
 
   const handleRemoveLogo = async () => {
@@ -403,17 +391,26 @@ export const SellerSettingsPage: FC = () => {
     }
   };
 
-  const handleRemoveBanner = async () => {
+  const handleRemoveBanner = () => {
+    setBannerDraft(null);
+    replacePreviewUrl(bannerDraftUrlRef, setBannerDraftUrl, null);
+    setBannerRemovalPending(Boolean(bannerPath));
     setBannerError(null);
-    setUploadingBanner(true);
+  };
+
+  const handlePrimaryLocationChange = async (value: string) => {
+    const locationId = value ? Number(value) : null;
+    setPrimarySaving(true);
+    setPrimaryError(null);
+    setPrimaryNotice(null);
     try {
-      await removeSellerBanner();
-      setBannerPath(null);
-    } catch (err: unknown) {
-      const apiErr = err as ApiErrorResponse;
-      setBannerError(apiErr?.message ?? 'Failed to remove banner.');
+      const result = await setSellerPrimaryLocation(locationId);
+      setPrimaryLocationId(result.primary_location_id);
+      setPrimaryNotice(result.message);
+    } catch (error: unknown) {
+      setPrimaryError(locationErrorMessage(error, 'Primary pickup location could not be updated.'));
     } finally {
-      setUploadingBanner(false);
+      setPrimarySaving(false);
     }
   };
 
@@ -437,7 +434,7 @@ export const SellerSettingsPage: FC = () => {
           <h2 className="text-lg font-bold text-[var(--text)]">Unable to Load Store Profile</h2>
           <p className="mt-2 text-sm text-[var(--text-muted)]">{loadError}</p>
           <button
-            onClick={loadProfile}
+            onClick={retryProfileLoad}
             className="mt-4 px-4 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-sm font-mono font-medium hover:bg-[var(--surface-hover)] transition-colors"
           >
             Retry
@@ -461,7 +458,7 @@ export const SellerSettingsPage: FC = () => {
           </h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
             {hasProfile
-              ? 'Manage your storefront identity, pickup address, and merchant branding.'
+              ? 'Manage your storefront identity and merchant branding.'
               : 'Set up your storefront identity before listing books on the marketplace.'}
           </p>
         </div>
@@ -488,6 +485,27 @@ export const SellerSettingsPage: FC = () => {
           <button onClick={() => setGeneralError(null)} className="ml-auto text-red-500 hover:text-red-700 font-bold text-xs">✕</button>
         </div>
       )}
+
+      <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[var(--border)] bg-[var(--surface-hover)]/50">
+          <h2 className="text-base font-semibold text-[var(--text)]">Account Identity</h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">Your personal picture is shared across Bookify. Store logos are separate.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 p-5 md:p-6">
+          <AccountAvatar user={user} size="large" avatarUrlOverride={avatarRemovalPending ? null : avatarDraftUrl ?? undefined} />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-[var(--text)]">{user?.first_name} {user?.last_name}</p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Without a customized picture, Bookify shows your initials.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => avatarInputRef.current?.click()} disabled={saving} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60">{avatarDraft ? 'Change staged picture' : user?.avatar_url && !avatarRemovalPending ? 'Change picture' : 'Choose picture'}</button>
+              {(avatarDraft || user?.avatar_url) && <button type="button" onClick={handleAvatarRemovalStage} disabled={saving} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-60">{avatarRemovalPending ? 'Removal staged' : 'Use initials instead'}</button>}
+              {avatarRemovalPending && <button type="button" onClick={() => setAvatarRemovalPending(false)} disabled={saving} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)] disabled:opacity-60">Undo</button>}
+            </div>
+            <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleAvatarSelect} aria-label="Choose account profile picture" />
+            {(avatarDraft || avatarRemovalPending) && <p className="mt-2 text-xs text-[var(--accent)]" role="status">Picture change staged. Click Save Changes to apply it.</p>}
+          </div>
+        </div>
+      </section>
 
       {/* ═══ SECTION: Store Identity ══════════════════════════════════════ */}
       <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
@@ -591,9 +609,9 @@ export const SellerSettingsPage: FC = () => {
             </label>
             <div className="space-y-3">
               {/* Banner Preview */}
-              <div className="w-full aspect-[3/1] rounded-xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-hover)] flex items-center justify-center overflow-hidden">
-                {bannerPath ? (
-                  <img src={bannerPath} alt="Store banner" className="w-full h-full object-cover rounded-lg" />
+              <div className="w-full aspect-[3/1] rounded-xl border border-[var(--border)] flex items-center justify-center overflow-hidden" style={{ background: 'radial-gradient(ellipse at 18% 20%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 58%), linear-gradient(120deg, var(--surface-hover), var(--surface), color-mix(in srgb, var(--accent) 10%, var(--surface)))' }}>
+                {bannerDraftUrl || (bannerPath && !bannerRemovalPending) ? (
+                  <img src={bannerDraftUrl ?? bannerPath ?? undefined} alt={bannerDraftUrl ? 'Staged store banner preview' : 'Store banner'} className="w-full h-full object-cover rounded-lg" />
                 ) : (
                   <div className="text-center">
                     <span className="text-3xl text-[var(--text-muted)]">🖼️</span>
@@ -605,22 +623,24 @@ export const SellerSettingsPage: FC = () => {
                 <button
                   type="button"
                   onClick={() => bannerInputRef.current?.click()}
-                  disabled={uploadingBanner}
+                  disabled={saving}
                   className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-mono font-medium hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50"
                 >
-                  {uploadingBanner ? 'Uploading…' : bannerPath ? 'Replace Banner' : 'Upload Banner'}
+                  {bannerDraft ? 'Replace Staged Banner' : bannerPath ? 'Replace Banner' : 'Choose Banner'}
                 </button>
-                {bannerPath && (
+                {(bannerPath || bannerDraft) && (
                   <button
                     type="button"
                     onClick={handleRemoveBanner}
-                    disabled={uploadingBanner}
+                    disabled={saving}
                     className="px-3 py-1.5 rounded-lg border border-red-500/30 text-xs font-mono font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
                   >
-                    Remove
+                    {bannerRemovalPending ? 'Removal Staged' : 'Use Default Banner'}
                   </button>
                 )}
               </div>
+              {bannerRemovalPending && <button type="button" onClick={() => setBannerRemovalPending(false)} disabled={saving} className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-mono font-medium text-[var(--text)]">Undo banner removal</button>}
+              {(bannerDraft || bannerRemovalPending) && <p className="text-xs text-[var(--accent)]" role="status">Banner change staged. Click Save Changes to apply it.</p>}
               {bannerError && <p className="text-xs text-red-600 dark:text-red-400">{bannerError}</p>}
               <input
                 ref={bannerInputRef}
@@ -634,148 +654,47 @@ export const SellerSettingsPage: FC = () => {
         </div>
       </section>
 
-      {/* ═══ SECTION: Pickup Information ════════════════════════════════ */}
+      {/* Primary storefront pickup preference; location details remain managed on the dedicated page. */}
       <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border)] bg-[var(--surface-hover)]/50">
-          <h2 className="text-base font-semibold text-[var(--text)]">Pickup Information</h2>
-          <p className="text-xs text-[var(--text-muted)] font-mono mt-0.5">Courier dispatch address for physical book orders · Optional for digital-only sellers</p>
+          <h2 className="text-base font-semibold text-[var(--text)]">Primary Pickup Location</h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">Choose the active locality shown as your store’s primary pickup area. This does not change any listing’s assigned pickup location.</p>
         </div>
-        <div className="p-5 md:p-6">
-          <div className="mb-5 rounded-lg border border-[var(--border)] bg-[var(--surface-hover)]/40 p-4">
-            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-              Manual address entry is always available. If you choose location assistance, Bookify will ask your browser for an approximate location, round it to about 100 m, and send that rounded point to Photon by Komoot using OpenStreetMap data to suggest address parts. Bookify does not save the coordinates. Review any suggestion before adding it to the editable fields; the address is saved only when you save your profile.
-            </p>
-            <button
-              type="button"
-              onClick={handleUseApproximateLocation}
-              disabled={locatingPickup}
-              className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-mono font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:cursor-wait disabled:opacity-50"
-            >
-              {locatingPickup ? 'Finding approximate location…' : 'Use my approximate location'}
-            </button>
-            <p className="mt-2 text-[11px] text-[var(--text-muted)]">Location lookup uses one request per click and may be unavailable. Address fields below can always be entered or edited manually.</p>
-            {locationNotice && (
-              <p role="status" className="mt-3 text-xs text-[var(--text-muted)]">{locationNotice}</p>
-            )}
-            {pickupSuggestion && (
-              <div className="mt-3 rounded-lg border border-[var(--accent)]/30 bg-[var(--surface)] p-3">
-                <p className="text-xs font-semibold text-[var(--text)]">Approximate address suggestion — review before use</p>
-                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-                  {pickupFields.map((field) => pickupSuggestion[field] && (
-                    <div key={field} className="min-w-0">
-                      <dt className="inline text-[var(--text-muted)]">{field.replace('pickup_', '').replaceAll('_', ' ')}: </dt>
-                      <dd className="inline break-words text-[var(--text)]">{pickupSuggestion[field]}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="mt-2 text-[10px] text-[var(--text-muted)]">
-                  This nearby match may be incomplete or inaccurate. © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleApplyPickupSuggestion}
-                  className="mt-3 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
-                >
-                  Use this suggestion
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
-            {/* Address Line */}
-            <div className="md:col-span-2">
-              <FieldGroup label="Address Line" error={errors.pickup_address_line} hint="Street address, unit, building, or landmark.">
-                <input
-                  type="text"
-                  value={form.pickup_address_line}
-                  onChange={(e) => updateField('pickup_address_line', e.target.value)}
-                  placeholder="e.g. 123 Rizal St., Brgy. Poblacion"
-                  maxLength={255}
-                  className={inputClasses(errors.pickup_address_line)}
-                />
-              </FieldGroup>
+        <div className="p-5 md:p-6 space-y-4">
+          {primaryError && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200" role="alert">{primaryError}</p>}
+          {primaryNotice && <p className="text-xs text-emerald-700 dark:text-emerald-300" role="status">{primaryNotice}</p>}
+          {primaryLoading ? <p className="text-sm text-[var(--text-muted)]" role="status">Loading pickup locations…</p> : primaryLocationId !== null && !activeFulfillmentLocations.some((location) => location.id === primaryLocationId) ? (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">Your saved primary location is inactive or no longer valid in the active PSGC edition. Choose a current location below or clear the selection.</p>
+          ) : primaryLocationId === null ? (
+            <p className="text-sm text-[var(--text-muted)]">No primary pickup location has been selected.</p>
+          ) : null}
+          {primaryLocationId !== null && activeFulfillmentLocations.find((location) => location.id === primaryLocationId) && (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4">
+              <p className="text-sm font-semibold text-[var(--text)]">{activeFulfillmentLocations.find((location) => location.id === primaryLocationId)?.label}</p>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">{activeFulfillmentLocations.find((location) => location.id === primaryLocationId)?.locality_label}</p>
             </div>
-
-            <FieldGroup label="Barangay" error={errors.pickup_barangay}>
-              <input
-                type="text"
-                value={form.pickup_barangay}
-                onChange={(e) => updateField('pickup_barangay', e.target.value)}
-                placeholder="Barangay"
-                maxLength={120}
-                className={inputClasses(errors.pickup_barangay)}
-              />
-            </FieldGroup>
-
-            <FieldGroup label="City / Municipality" error={errors.pickup_city}>
-              <input
-                type="text"
-                value={form.pickup_city}
-                onChange={(e) => updateField('pickup_city', e.target.value)}
-                placeholder="City or Municipality"
-                maxLength={120}
-                className={inputClasses(errors.pickup_city)}
-              />
-            </FieldGroup>
-
-            <FieldGroup label="Province" error={errors.pickup_province}>
-              <input
-                type="text"
-                value={form.pickup_province}
-                onChange={(e) => updateField('pickup_province', e.target.value)}
-                placeholder="Province"
-                maxLength={120}
-                className={inputClasses(errors.pickup_province)}
-              />
-            </FieldGroup>
-
-            <FieldGroup label="Region" error={errors.pickup_region}>
-              <input
-                type="text"
-                value={form.pickup_region}
-                onChange={(e) => updateField('pickup_region', e.target.value)}
-                placeholder="e.g. NCR, Region IV-A"
-                maxLength={120}
-                className={inputClasses(errors.pickup_region)}
-              />
-            </FieldGroup>
-
-            <FieldGroup label="Postal Code" error={errors.pickup_postal_code}>
-              <input
-                type="text"
-                value={form.pickup_postal_code}
-                onChange={(e) => updateField('pickup_postal_code', e.target.value)}
-                placeholder="e.g. 1000"
-                maxLength={12}
-                className={inputClasses(errors.pickup_postal_code)}
-              />
-            </FieldGroup>
-
-            <FieldGroup label="Pickup Contact Number" error={errors.pickup_contact} hint="Philippine mobile: 09XXXXXXXXX or +639XXXXXXXXX">
-              <input
-                type="tel"
-                value={form.pickup_contact}
-                onChange={(e) => updateField('pickup_contact', e.target.value)}
-                placeholder="09171234567"
-                maxLength={20}
-                className={inputClasses(errors.pickup_contact)}
-              />
-            </FieldGroup>
-          </div>
-          {appliedLocationSuggestion && (
-            <label className="mt-5 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-[var(--text)]">
-              <input
-                type="checkbox"
-                checked={locationSuggestionConfirmed}
-                onChange={(event) => setLocationSuggestionConfirmed(event.target.checked)}
-                className="mt-0.5 accent-[var(--accent)]"
-              />
-              <span>I reviewed the suggested pickup fields above and confirm they are suitable. I understand they will be saved only when I save my profile.</span>
-            </label>
           )}
+          <label className="block text-xs font-semibold text-[var(--text-muted)]">
+            Primary location
+            <select
+              value={primaryLocationId !== null && activeFulfillmentLocations.some((location) => location.id === primaryLocationId) ? String(primaryLocationId) : ''}
+              disabled={primaryLoading || primarySaving || !hasProfile || !primaryHasProfile}
+              onChange={(event) => void handlePrimaryLocationChange(event.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+            >
+              <option value="">No primary pickup location</option>
+              {activeFulfillmentLocations.map((location) => (
+                <option key={location.id} value={location.id}>{location.label} · {location.locality_label}</option>
+              ))}
+            </select>
+            {!hasProfile && <span className="mt-1 block font-normal">Save your store profile before selecting a primary location.</span>}
+            {hasProfile && activeFulfillmentLocations.length === 0 && !primaryLoading && <span className="mt-1 block font-normal">Add and activate a valid pickup location first.</span>}
+          </label>
+          <Link to="/seller/fulfillment-locations" className="inline-flex items-center rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]">
+            Manage pickup locations
+          </Link>
         </div>
       </section>
-
       {/* ═══ Save Button ═════════════════════════════════════════════════ */}
       <div className="flex items-center justify-between gap-4 pt-2 pb-4">
         <p className="text-xs text-[var(--text-muted)] font-mono">
@@ -792,12 +711,12 @@ export const SellerSettingsPage: FC = () => {
           {saving ? 'Saving…' : hasProfile ? 'Save Changes' : 'Create Store Profile'}
         </button>
       </div>
-      {bannerDraft && (
+      {bannerCropFile && (
         <BannerCropEditor
-          file={bannerDraft}
-          saving={uploadingBanner}
+          file={bannerCropFile}
+          saving={saving}
           uploadError={bannerError}
-          onCancel={() => { setBannerDraft(null); setBannerError(null); }}
+          onCancel={() => { setBannerCropFile(null); setBannerError(null); }}
           onConfirm={handleBannerConfirm}
         />
       )}
