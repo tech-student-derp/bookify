@@ -9,6 +9,8 @@ const NATIVE_SCROLL_REGIONS = [
   '.bo-table-scroll',
   '.bo-modal-backdrop',
   '.bo-drawer-backdrop',
+  '[aria-modal="true"]',
+  '[role="presentation"]',
   '.bo-activity-feed',
   '.user-notification-list',
 ].join(', ');
@@ -32,6 +34,21 @@ export function useSmoothDashboardScroll(locationKey: string) {
       lenis.destroy();
       if (lenisRef.current === lenis) lenisRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    const lenis = lenisRef.current;
+    if (!lenis) return;
+
+    const syncModalScroll = () => {
+      if (document.querySelector('[aria-modal="true"]')) lenis.stop();
+      else lenis.start();
+    };
+    const observer = new MutationObserver(syncModalScroll);
+    observer.observe(document.body, { childList: true, subtree: true });
+    syncModalScroll();
+
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
