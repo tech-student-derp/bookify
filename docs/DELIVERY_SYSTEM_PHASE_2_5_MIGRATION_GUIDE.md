@@ -1,4 +1,4 @@
-﻿# Bookify Delivery System — Phase 2.5 Migration Guide
+# Bookify Delivery System — Phase 2.5 Migration Guide
 
 ## Phase 2.5B: Shipment and locality foundation
 
@@ -398,4 +398,94 @@ The database enforces amount caps, currency and shipment/driver relationships, i
 Create the batch and allocations, append the submission event, record the cash-receipt event and update the batch receipt fields, and append reconciliation/discrepancy events with their corresponding state updates in transactions. Roll back the transaction if any statement fails. The application must not write directly to the derived total or event-state tables. The exact cause of MariaDB error 1442 was the old BEFORE INSERT trigger selecting from `cod_reconciliation_events` while that same table was the triggering INSERT target; the new trigger reads the derived event-state table instead.
 
 This migration is one-time and not safely repeatable. Preserve the batch, allocation, and event ledgers; do not drop derived history tables after use. No application source or live database was modified during Batch 2.
+
+## Phase 2.5D Remediation — Batch 3: refund integrity
+
+Apply after D.1–D.4, Batch 1, and Batch 2:
+
+1. `2026_12_01_phase2_5d_remediation_3_refund_integrity.sql`
+
+This additive migration adds nullable `item_format_snapshot` to `shipment_cod_refund_components` with `chk_scrc_format_snapshot` and composite FK `fk_scrc_physical_item` to `order_items(id, shipment_id, format_snapshot)`, binding new `book_price` refund components to `Physical` items without fabricating metadata on any historical rows. It creates four derived lock-summary and event-state tables: `shipment_cod_refund_customer_request_totals`, `shipment_cod_refund_component_totals`, `shipment_cod_refund_request_totals`, and `shipment_cod_refund_component_issue_totals`, initialized once from existing records. Triggers read and lock these derived tables (plus Batch 1's `shipment_cod_component_allocation_totals`) instead of querying their own triggering tables, avoiding MariaDB error 1442 and stale `REPEATABLE READ` snapshots.
+
+The triggers enforce:
+
+- **Customer refund request limits:** `shipment_cod_refund_requests` obligations must match `refund_requests.currency`, reference a non-rejected `reduce_due` adjustment, and stay within `refund_requests.requested_amount` both individually and across multiple shipments (`shipment_cod_refund_customer_request_totals`).
+- **Refund component integrity:** New components are only allowed while the parent obligation is `pending_approval`, must use canonical keys (`item:<order_item_id>` for `Physical` `book_price` or `shipment_delivery_fee` for `delivery_fee`), freeze identity/requested fields, forbid modification or deletion after leaving `pending_approval`, and forbid clearing `amount_approved`.
+- **Refund request state machine & event backing:** `shipment_cod_refund_request_events` is validated before insert; obligation status transitions require matching immutable event evidence, administrator authorization on approvals/rejections/issuance, and exact component/issued totals (blocking premature `issued` status and reopening of terminal `issued`/`rejected`/`cancelled` obligations).
+- **Refund issuance & source record protection:** `shipment_cod_refund_events` issuance requires administrator authorization (`users.role = 'admin'`) and locks derived approved, issued, and Batch 1 paid component totals. Linked `refund_requests` and `shipment_cod_adjustments` rows are protected against status reversion, identity/currency mutation, deletion, or amount reduction below linked obligations.
+
+### Batch 3 disposable MariaDB results
+
+The complete prerequisite schema, Phase 2.5B–D migrations, Batch 1, Batch 2, and Batch 3 were applied in order to a clean disposable MariaDB `10.4.32-MariaDB` instance on port `33320` under `C:\xampp\tmp\bookify-batch3-test\data` (the live port `3306` database was not used, and the temporary instance/datadir was shut down and removed afterward). All 26 verification probes passed:
+
+- Valid administrator approval (`150.00` PHP across `item:1` and `shipment_delivery_fee`), partial issuance (`60.00`), and full issuance (`40.00` + `50.00`) transitioning `approved_pending_issue` -> `partially_issued` -> `issued`.
+- Single-shipment and combined cross-shipment obligations exceeding `refund_requests.requested_amount`: `ERROR 1644 (45000): Refund obligations exceed customer refund request amount`.
+- Concurrent `REPEATABLE READ` stale-snapshot probe exceeding `refund_requests.requested_amount`: waited on lock and rejected with `ERROR 1644 (45000): Refund obligations exceed customer refund request amount`.
+- Invalid component key and `E-book` refund component: `ERROR 1644 (45000): Book-price refund component must use canonical key item:<id> and Physical format`.
+- Post-approval component modification, deletion, and approval clearing: `ERROR 1644 (45000)` rejections (`Refund component identity and requested amount are immutable`, `Approved or post-pending refund components cannot be deleted`, `Refund components cannot be modified after the obligation leaves pending approval`, `Approved refund obligation amount and approver are immutable`).
+- Issuance exceeding approved amount and approval/issuance exceeding Batch 1 paid component allocations: `ERROR 1644 (45000): Refund exceeds approved component amount` and `ERROR 1644 (45000): Approved refunds exceed actual paid component allocations`.
+- Concurrent `REPEATABLE READ` stale-snapshot issuance exceeding approved amount: waited and rejected with `ERROR 1644 (45000): Refund exceeds approved component amount`.
+- Premature `issued` status (`60.00` of `150.00` issued) and terminal state reopening: `ERROR 1644 (45000): Full issue status requires actual issued events equal to approved amount` and `ERROR 1644 (45000): Terminal refund obligation cannot be modified`.
+- Missing approval event evidence and non-admin approval event: `ERROR 1644 (45000): Refund approval requires matching immutable approval event evidence` and `ERROR 1644 (45000): Refund approval event requires an administrator and valid pending transition`.
+- Mutating linked `refund_requests` or `shipment_cod_adjustments`: `ERROR 1644 (45000)` rejections (`Approved customer refund request linked to obligations cannot change status`, `Customer refund request amount cannot be reduced below linked obligations`, `COD adjustment amount cannot be reduced below linked refund obligation`, `Approved COD adjustment linked to refund obligations cannot be reverted`).
+- Append-only `UPDATE`/`DELETE` on `shipment_cod_refund_request_events` and `shipment_cod_refund_events`: `ERROR 1644 (45000)` rejections.
+- Historical record preservation on a second disposable schema (`bookify_hist`) loaded through Batch 2 with a legacy `NULL`-amount `refund_requests` row: Batch 3 applied cleanly and preserved `requested_amount=NULL`, `currency=NULL`, `status='approved'`.
+- Zero MariaDB Error 1442 occurrences across all triggers.
+
+### Batch 3 boundaries and application requirements
+
+Allowed `refund_method` values, refund timing, and any non-admin refund issuer permissions remain unapproved policy decisions; keep operational refund issuance disabled in application code until approved, and do not enable partial doorstep COD collection. Application transactions must still verify active user/account status, enforce lock order (`refund_requests` -> `shipment_cod_accounts` -> `shipment_cod_adjustments` -> `shipment_cod_refund_requests` -> `shipment_cod_refund_components` -> events), write matching `shipment_cod_refund_request_events` before advancing `shipment_cod_refund_requests.status`, and never write directly to the derived total/state tables. No application source or live database was modified during Batch 3.
+
+## Phase 2.5D Remediation — Batch 4: COD account and adjustment integrity
+
+Apply after D.1–D.4 and Batches 1–3:
+
+1. `2026_12_01_phase2_5d_remediation_4_cod_account_adjustment_integrity.sql`
+
+This additive migration creates two derived helper tables initialized once from existing committed records: `shipment_cod_account_ledger_totals` (tracking per-shipment approved `additional_due`, `reduce_due`, `write_off`, `collected_total`, and `refunded_total`) and `shipment_cod_adjustment_event_state` (tracking `requested`, `approved`, and `rejected` event IDs). Using derived tables and `AFTER INSERT`/`AFTER UPDATE` triggers (including `FOLLOWS` triggers on `shipment_cod_refund_events` and `shipment_cod_adjustments`) avoids MariaDB error 1442 and stale `REPEATABLE READ` snapshots without duplicating Batch 1–3 protections.
+
+The triggers enforce:
+
+- **COD account integrity (`shipment_cod_accounts`):** New accounts require a non-cancelled/non-returned `shipment_v1` `cash_on_delivery` shipment, `current_expected_amount = initial_expected_amount`, and valid initial status (`awaiting_collection` or `not_due`). Updates freeze `shipment_id` and `initial_expected_amount`, enforce `current_expected_amount = initial_expected_amount + approved_additional_due_total - approved_reduce_due_total - approved_write_off_total`, block reopening terminal `cancelled`/`not_due` accounts, and verify supporting collection/remittance/discrepancy/refund/shipment evidence for `partially_collected`, `collected_pending_remittance`, `remitted_pending_reconciliation`, `refund_pending`, `discrepancy`, `reconciled`, `cancelled`, and `not_due` transitions. Deletion is blocked.
+- **Adjustment integrity (`shipment_cod_adjustments`, `shipment_cod_adjustment_events`):** New `authorized_user` adjustments must start `pending_approval` with an active creator; `automatic_order_rule` adjustments are blocked once any collection exists and must reference a seller `declined` event by the same actor. `reduce_due` and `write_off` adjustments cannot reduce due below zero, and `write_off` cannot reduce due below retained unrefunded cash. Events are validated before insert, `authorized_user` approval/rejection requires an administrator and matching immutable event evidence, approved/rejected adjustments are terminal and immutable, and deletion is blocked.
+
+### Batch 4 disposable MariaDB results
+
+The complete prerequisite schema, Phase 2.5B–D migrations, and Batches 1–4 were applied in order to a clean disposable MariaDB `10.4.32-MariaDB` instance on port `33321` under `C:\xampp\tmp\bookify-batch4-test\data` (the live port `3306` database was not used, and the temporary instance/datadir was shut down and removed afterward). All 28 verification probes passed:
+
+- Valid COD account creation (`250.00` PHP `awaiting_collection`), Batch 1 collection allocation, valid `reduce_due` adjustment (`100.00`) with event evidence, Batch 3 refund approval/issuance (`100.00`), Batch 2 remittance/reconciliation (`250.00`), and `not_due` closure after remaining due reduction (`100.00`).
+- Invalid COD account linkage (missing or cancelled shipment), immutable `initial_expected_amount`, tampered `current_expected_amount`, premature `reconciled`, premature `cancelled` closure with outstanding balance, and reopening terminal `not_due`: `ERROR 1644 (45000)` rejections.
+- Invalid adjustment amount (`ERROR 4025`), `reduce_due` exceeding due (`ERROR 1644`), `write_off` below retained unrefunded cash (`ERROR 1644`), cross-shipment item FK (`ERROR 1452`), post-collection automatic seller-decline (`ERROR 1644`), duplicate `request_key` (`ERROR 1062`), non-admin approval (`ERROR 1644`), approval without event evidence (`ERROR 1644`), and modification/deletion/reversion of approved adjustments (`ERROR 1644`).
+- Concurrent `REPEATABLE READ` stale-snapshot probes for adjustment approval exceeding due and account state regression after reconciliation: waited on lock and rejected with `ERROR 1644 (45000)`.
+- Historical preservation on a second disposable schema (`bookify_hist4`) loaded through Batch 3 with a pre-Batch 4 COD account (`100.00` due) and approved `reduce_due` adjustment (`50.00`): Batch 4 applied cleanly and initialized `shipment_cod_account_ledger_totals` accurately.
+- Zero MariaDB Error 1442 occurrences across all triggers.
+
+### Batch 4 boundaries and application requirements
+
+Application code must still verify active session/user/capability status, wrap COD account updates alongside their triggering adjustment/collection/remittance/refund events in single InnoDB transactions, follow the documented lock order (`orders` -> `order_shipments` -> `shipment_cod_accounts` -> `shipment_cod_adjustments` -> ledger/derived tables), and never write directly to `shipment_cod_account_ledger_totals` or `shipment_cod_adjustment_event_state`. Unresolved policy decisions (allowed `refund_method` values, refund timing, non-admin refund issuer permissions, and partial doorstep COD collection) remain unchanged and disabled. No application source or live database was modified during Batch 4.
+
+## Phase 2.5D Remediation — Batch 5: collection snapshot and account sync fixes
+
+Apply after D.1–D.4 and Batches 1–4:
+
+1. `2026_12_01_phase2_5d_remediation_5_concurrency_and_sync_fixes.sql`
+
+This additive migration replaces D.4's `trg_scce_limit_before_insert` so COD collection limit checks lock `shipment_cod_accounts` and `shipment_cod_account_ledger_totals` (`FOR UPDATE`) instead of running an unprotected `SUM(amount_collected)` consistent read on `shipment_cod_collection_events` under `REPEATABLE READ`. It also rejects collections against closed (`cancelled`/`not_due`) accounts or when `shipment_cod_accounts.current_expected_amount` is out of sync with `initial_expected_amount` plus approved adjustments in `shipment_cod_account_ledger_totals`.
+
+### Batch 5 disposable MariaDB results
+
+The complete prerequisite schema, Phase 2.5B–D migrations, and Batches 1–5 were applied in order to a clean disposable MariaDB `10.4.32-MariaDB` instance on port `33322` under `C:\xampp\tmp\bookify-batch5-test\data` (the live port `3306` database was not used, and the temporary instance/datadir was shut down and removed afterward). All 11 multi-step concurrency and end-to-end probes passed:
+
+- **Stale `REPEATABLE READ` collection snapshot:** Connection B established a snapshot before Connection A committed a full `350.00` collection; Connection B's subsequent `100.00` collection was rejected with `ERROR 1644 (45000): Collection exceeds outstanding shipment COD due`.
+- **Concurrent collection & remittance allocations:** Separate connections concurrently allocated Shipment 2's collection and Shipment 1's remittance/reconciliation without deadlock or error.
+- **Concurrent refund approval & adjustment approval:** Separate connections following the documented lock order (`shipment_cod_accounts FOR UPDATE` first) serialized cleanly without deadlock and synced `current_expected_amount` to `200.00`.
+- **Out-of-sync account due rejection:** Approving an adjustment without updating `shipment_cod_accounts.current_expected_amount` blocked collection with `ERROR 1644 (45000): COD account expected amount is out of sync with approved adjustments`.
+- **Full adjustment & multi-shipment settlement lifecycle:** Passed `automatic_order_rule` seller-decline (`-50.00`), destination-revision repricing (`additional_due +20.00`), `write_off` (`-20.00`), collection after multiple adjustments (`200.00`), post-remittance refund issuance (`100.00`), multi-shipment reconciliation, `orders.payment_status = 'paid'`, and zero MariaDB Error 1442 occurrences.
+
+### Remaining application lock-order requirement
+
+Because `trg_scrr_approval_guard_before_update` (Batch 3) locks `shipment_cod_accounts` -> `shipment_cod_adjustments` while `trg_scodadj_integrity_before_update` (Batch 4) locks `shipment_cod_adjustments` -> `shipment_cod_accounts`, application transactions updating `shipment_cod_adjustments` or `shipment_cod_refund_requests` must acquire `orders` -> `order_shipments` -> `shipment_cod_accounts` `FOR UPDATE` at the start of the transaction. Likewise, collection + allocations must commit atomically before remittance. No application source or live database was modified during Batch 5.
+
+
+
 

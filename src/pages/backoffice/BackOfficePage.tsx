@@ -8,6 +8,8 @@ import NotificationCenter from '../../components/NotificationCenter';
 import AccountAvatar from '../../components/AccountAvatar';
 import { ActivityFeed, AuditLogManagement, ReportsManagement, SettingsManagement } from './Phase4Sections';
 import FulfillmentLocationsManagement from './FulfillmentLocationsManagement';
+import DeliveryZoneRulesManagement from './DeliveryZoneRulesManagement';
+import StaffCapabilitiesManagement from './StaffCapabilitiesManagement';
 import ThemeToggle from '../../components/ThemeToggle';
 import { useTheme } from '../../hooks/useTheme';
 import { useDashboardSidebarPreference } from '../../hooks/useDashboardSidebarPreference';
@@ -22,6 +24,8 @@ const adminNav = [
   { label: 'Sellers', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
   { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
+  { label: 'Zone rules', path: 'zone-rules', icon: 'pin', available: true },
+  { label: 'Staff capabilities', path: 'staff-capabilities', icon: 'user', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
   { label: 'Refunds', path: 'refunds', icon: 'refund', available: true },
@@ -35,6 +39,8 @@ const staffNav = [
   { label: 'Seller applications', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
   { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
+  { label: 'Zone rules', path: 'zone-rules', icon: 'pin', available: true },
+  { label: 'Staff capabilities', path: 'staff-capabilities', icon: 'user', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
   { label: 'Refunds', path: 'refunds', icon: 'refund', available: true },
@@ -158,7 +164,7 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
               <section className="bo-panel"><header><div><h2>Workspace status</h2><p>Data sources connected to this workspace</p></div></header><div className="bo-module-list"><ModuleStatus label="Accounts" status="Connected" connected /><ModuleStatus label="Seller applications" status="Connected" connected /><ModuleStatus label="Book listings" status={overview?.available_modules?.includes('listings') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('listings')} /><ModuleStatus label="Orders & delivery" status={overview?.available_modules?.includes('orders') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('orders')} /><ModuleStatus label="Refunds" status={overview?.available_modules?.includes('refunds') ? 'Connected' : 'Unavailable'} connected={overview?.available_modules?.includes('refunds')} /><ModuleStatus label="Notifications" status="Unavailable" /></div></section>
             </div>
             <section className="bo-panel bo-quick-panel"><header><div><h2>Quick actions</h2><p>Frequently used back-office tasks</p></div></header><div className="bo-quick-actions">{isAdmin && <Link to="/admin/staff" className="bo-quick-link"><span><BackOfficeNavIcon kind="plus" /></span><span>Create a staff account<small>Administrator access required</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link>}<Link to={`${basePath}/sellers`} className="bo-quick-link"><span><BackOfficeNavIcon kind="store" /></span><span>Review seller applications<small>Applications needing review</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link><Link to={`${basePath}/listings`} className="bo-quick-link"><span><BackOfficeNavIcon kind="book" /></span><span>Moderate listings<small>Review and publish books</small></span><b><BackOfficeNavIcon kind="arrow" /></b></Link></div></section>
-          </> : section === 'users' && isAdmin ? <UsersManagement /> : section === 'staff' && isAdmin ? <StaffManagement /> : section === 'sellers' ? <SellerManagement canReviewDecisions={isAdmin} /> : section === 'listings' ? <ListingsManagement /> : section === 'fulfillment-locations' ? <FulfillmentLocationsManagement canManage={isAdmin} /> : section === 'orders' ? <OrdersManagement /> : section === 'deliveries' ? <DeliveriesManagement /> : section === 'refunds' ? <RefundsManagement /> : section === 'reports' && isAdmin ? <ReportsManagement /> : section === 'audit' && isAdmin ? <AuditLogManagement /> : section === 'settings' ? <SettingsManagement /> : <section className="bo-panel bo-module-placeholder"><span className="bo-eyebrow">{title.toUpperCase()}</span><h1>{title}</h1><p>This area is not available because the required operational workflow and database records have not been implemented.</p><Link to={basePath} className="bo-primary-link">Back to overview →</Link></section>}
+          </> : section === 'users' && isAdmin ? <UsersManagement /> : section === 'staff' && isAdmin ? <StaffManagement /> : section === 'sellers' ? <SellerManagement canReviewDecisions={isAdmin} /> : section === 'listings' ? <ListingsManagement /> : section === 'fulfillment-locations' ? <FulfillmentLocationsManagement canManage={isAdmin} /> : section === 'zone-rules' && isAdmin ? <DeliveryZoneRulesManagement /> : section === 'staff-capabilities' && isAdmin ? <StaffCapabilitiesManagement /> : section === 'orders' ? <OrdersManagement /> : section === 'deliveries' ? <DeliveriesManagement /> : section === 'refunds' ? <RefundsManagement /> : section === 'reports' && isAdmin ? <ReportsManagement /> : section === 'audit' && isAdmin ? <AuditLogManagement /> : section === 'settings' ? <SettingsManagement /> : <section className="bo-panel bo-module-placeholder"><span className="bo-eyebrow">{title.toUpperCase()}</span><h1>{title}</h1><p>This area is not available because the required operational workflow and database records have not been implemented.</p><Link to={basePath} className="bo-primary-link">Back to overview →</Link></section>}
         </main>
       </div>
     </div>
