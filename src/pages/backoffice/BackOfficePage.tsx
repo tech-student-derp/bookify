@@ -24,7 +24,7 @@ const adminNav = [
   { label: 'Sellers', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
   { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
-  { label: 'Zone rules', path: 'zone-rules', icon: 'pin', available: true },
+  { label: 'Delivery zone rules', path: 'zone-rules', icon: 'pin', available: true },
   { label: 'Staff capabilities', path: 'staff-capabilities', icon: 'user', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
@@ -39,7 +39,7 @@ const staffNav = [
   { label: 'Seller applications', path: 'sellers', icon: 'store', available: true },
   { label: 'Listings', path: 'listings', icon: 'book', available: true },
   { label: 'Bookify locations', path: 'fulfillment-locations', icon: 'pin', available: true },
-  { label: 'Zone rules', path: 'zone-rules', icon: 'pin', available: true },
+  { label: 'Delivery zone rules', path: 'zone-rules', icon: 'pin', available: true },
   { label: 'Staff capabilities', path: 'staff-capabilities', icon: 'user', available: true },
   { label: 'Orders', path: 'orders', icon: 'bag', available: true },
   { label: 'Deliveries', path: 'deliveries', icon: 'truck', available: true },
@@ -124,7 +124,7 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
   const cards = isAdmin ? adminCards : staffCards;
 
   return (
-    <div className="bo-shell" data-sidebar-collapsed={sidebarCollapsed}>
+    <div className="bo-shell" data-audience={audience} data-sidebar-collapsed={sidebarCollapsed}>
       {sidebarOpen && <button className="bo-mobile-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`bo-sidebar${sidebarCollapsed ? ' is-collapsed' : ''}${sidebarOpen ? ' is-open' : ''}`}>
         <button type="button" className="bo-brand" onClick={() => { if (window.matchMedia('(min-width: 761px)').matches) toggleSidebarCollapsed(); else setSidebarOpen(false); }} aria-label={window.matchMedia('(min-width: 761px)').matches ? (sidebarCollapsed ? 'Expand dashboard sidebar' : 'Collapse dashboard sidebar') : 'Close navigation'} aria-expanded={window.matchMedia('(min-width: 761px)').matches ? !sidebarCollapsed : sidebarOpen}><span className="bo-brand-mark">b</span><span className="bo-brand-copy">Bookify <small>OPERATIONS</small></span></button>
@@ -142,14 +142,14 @@ const BackOfficePage: FC<{ audience: Audience }> = ({ audience }) => {
             );
           })}
         </nav>
-        <div className="bo-sidebar-footer"><span className="bo-status-dot" /><span className="bo-footer-copy">Secure staff workspace<span className="bo-version">PH · Bookify</span></span></div>
+        <div className="bo-sidebar-footer"><span className="bo-footer-copy">{audience === 'admin' ? 'Administration' : 'Operations'}<span className="bo-version">PH · Bookify</span></span></div>
       </aside>
 
       <div className="bo-main">
         <header className="bo-topbar">
           <button className="bo-menu-toggle" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
           <div className="bo-breadcrumb"><span>Bookify</span><b>/</b><strong>{title}</strong></div>
-          <div className="bo-top-actions"><span className="bo-live-status"><i /> Workspace</span><ThemeToggle resolvedScheme={resolvedScheme} onToggle={toggleTheme} /><NotificationCenter /><button className="bo-profile-button" onClick={signOut} title="Sign out"><AccountAvatar user={user ?? null} /><span className="bo-profile-name">{user?.first_name} {user?.last_name}<small>{user?.role}</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6" /></svg></button></div>
+          <div className="bo-top-actions"><ThemeToggle resolvedScheme={resolvedScheme} onToggle={toggleTheme} /><NotificationCenter /><button className="bo-profile-button" onClick={signOut} title="Sign out"><AccountAvatar user={user ?? null} /><span className="bo-profile-name">{user?.first_name} {user?.last_name}<small>{user?.role}</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13v6H5V6h6" /></svg></button></div>
         </header>
 
         <main className="bo-content">

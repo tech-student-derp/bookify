@@ -49,7 +49,7 @@ const FulfillmentLocationsManagement: FC<{ canManage: boolean }> = ({ canManage 
       <div><span className="bo-eyebrow">BOOKIFY FULFILLMENT</span><h1>Bookify locations</h1><p>{canManage ? 'Configure Bookify pickup locations and see the listings assigned to each one.' : 'View active Bookify pickup locations. Staff can select these when creating physical Bookify listings.'}</p></div>
       {canManage && <button className="bo-button primary" onClick={() => setEditor('new')}>＋ Add location</button>}
     </div>
-    {notice && <p role="status" className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">{notice}</p>}
+    {notice && <div className="bo-info-note bo-info-banner" role="status">{notice}</div>}
     {error && <div className="bo-alert mb-4" role="alert"><strong>Request failed</strong><span>{error}</span></div>}
     {loading ? <div className="bo-table-state" role="status">Loading Bookify locations…</div> : locations.length === 0 ? <div className="bo-table-state">{canManage ? 'No Bookify pickup locations have been configured yet.' : 'There are no active Bookify pickup locations. Ask an administrator to configure one.'}</div> : <div className="grid gap-4 xl:grid-cols-2">
       {locations.map((location) => <article key={location.id} className="bo-table-panel p-5">

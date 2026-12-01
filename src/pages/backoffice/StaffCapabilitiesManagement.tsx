@@ -1,4 +1,4 @@
-import { type FC, useCallback, useEffect, useState } from 'react';
+import { type FC, type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   getStaffCapabilityHistory, grantStaffCapability, listStaffCapabilities, makeRequestKey, revokeStaffCapability,
   type StaffCapabilityCode, type StaffCapabilityEvent, type StaffCapabilityUser,
@@ -10,6 +10,14 @@ const CAPABILITIES: { code: StaffCapabilityCode; label: string }[] = [
   { code: 'delivery_dispatcher', label: 'Delivery dispatcher' },
 ];
 
+type PendingCapabilityAction = {
+  person: StaffCapabilityUser;
+  capability: StaffCapabilityCode;
+  capabilityLabel: string;
+  mode: 'grant' | 'reactivate' | 'revoke';
+  requestKey: string;
+};
+
 export const StaffCapabilitiesManagement: FC = () => {
   const [staff, setStaff] = useState<StaffCapabilityUser[]>([]);
   const [historyUser, setHistoryUser] = useState<StaffCapabilityUser | null>(null);
@@ -18,6 +26,9 @@ export const StaffCapabilitiesManagement: FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [pendingAction, setPendingAction] = useState<PendingCapabilityAction | null>(null);
+  const [reason, setReason] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,26 +60,56 @@ export const StaffCapabilitiesManagement: FC = () => {
     }
   };
 
-  const toggleCapability = async (person: StaffCapabilityUser, cap: StaffCapabilityCode, isActive: boolean) => {
-    const actionLabel = isActive ? `revoke ${cap}` : `grant ${cap}`;
-    const reason = window.prompt(`Reason to ${actionLabel} for ${person.first_name} ${person.last_name}:`);
-    if (!reason || !reason.trim()) return;
-    setBusy(true); setError(''); setNotice('');
+  const openActionModal = (person: StaffCapabilityUser, cap: { code: StaffCapabilityCode; label: string }, isActive: boolean, hasExisting: boolean) => {
+    const mode: PendingCapabilityAction['mode'] = isActive ? 'revoke' : hasExisting ? 'reactivate' : 'grant';
+    setPendingAction({
+      person,
+      capability: cap.code,
+      capabilityLabel: cap.label,
+      mode,
+      requestKey: makeRequestKey(isActive ? 'cap_rev' : 'cap_gr'),
+    });
+    setReason('');
+    setModalError('');
+  };
+
+  const closeActionModal = () => {
+    if (busy) return;
+    setPendingAction(null);
+    setReason('');
+    setModalError('');
+  };
+
+  const submitCapabilityAction = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!pendingAction || busy) return;
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      setModalError('Please provide a reason for this capability change.');
+      return;
+    }
+    setBusy(true); setModalError(''); setError(''); setNotice('');
     try {
       const payload = {
-        user_id: person.id,
-        capability: cap,
-        reason: reason.trim(),
-        request_key: makeRequestKey(isActive ? 'cap_rev' : 'cap_gr'),
+        user_id: pendingAction.person.id,
+        capability: pendingAction.capability,
+        reason: trimmedReason,
+        request_key: pendingAction.requestKey,
       };
-      const res = isActive ? await revokeStaffCapability(payload) : await grantStaffCapability(payload);
+      const res = pendingAction.mode === 'revoke'
+        ? await revokeStaffCapability(payload)
+        : await grantStaffCapability(payload);
       setNotice(res.message);
+      const affectedUserId = pendingAction.person.id;
+      const affectedPerson = pendingAction.person;
+      setPendingAction(null);
+      setReason('');
       await load();
-      if (historyUser?.id === person.id) {
-        await openHistory(person);
+      if (historyUser?.id === affectedUserId) {
+        await openHistory(affectedPerson);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Capability update failed.');
+      setModalError(e instanceof Error ? e.message : 'Capability update failed.');
     } finally {
       setBusy(false);
     }
@@ -78,8 +119,8 @@ export const StaffCapabilitiesManagement: FC = () => {
     <>
       <div className="bo-management-heading">
         <div>
-          <span className="bo-eyebrow">ADMINISTRATION · PHASE 2.5</span>
-          <h1>Delivery staff capabilities</h1>
+          <span className="bo-eyebrow">STAFF PERMISSIONS</span>
+          <h1>Staff capabilities</h1>
           <p>Grant, revoke, and audit explicit delivery capabilities on active staff accounts.</p>
         </div>
       </div>
@@ -108,7 +149,7 @@ export const StaffCapabilitiesManagement: FC = () => {
                           type="button"
                           className="bo-row-action"
                           disabled={busy || (!isActive && person.account_status !== 'active')}
-                          onClick={() => void toggleCapability(person, cap.code, isActive)}
+                          onClick={() => openActionModal(person, cap, isActive, Boolean(state))}
                         >
                           {isActive ? 'Revoke' : state ? 'Reactivate' : 'Grant'}
                         </button>
@@ -153,6 +194,71 @@ export const StaffCapabilitiesManagement: FC = () => {
             {!events.length && <div className="bo-table-state">No capability events recorded for this staff member.</div>}
           </div>
         </section>
+      )}
+
+      {pendingAction && (
+        <div
+          className="bo-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeActionModal();
+          }}
+        >
+          <form className="bo-modal" role="dialog" aria-modal="true" aria-labelledby="cap-modal-title" onSubmit={(e) => void submitCapabilityAction(e)}>
+            <header>
+              <div>
+                <span className="bo-eyebrow">CAPABILITY CHANGE</span>
+                <h2 id="cap-modal-title">
+                  {pendingAction.mode === 'revoke'
+                    ? 'Revoke staff capability'
+                    : pendingAction.mode === 'reactivate'
+                      ? 'Reactivate staff capability'
+                      : 'Grant staff capability'}
+                </h2>
+              </div>
+              <button type="button" onClick={closeActionModal} aria-label="Close dialog" disabled={busy}>×</button>
+            </header>
+            <div className="bo-modal-body">
+              <dl className="bo-detail-list">
+                <dt>Staff member</dt>
+                <dd>{pendingAction.person.first_name} {pendingAction.person.last_name} ({pendingAction.person.email})</dd>
+                <dt>Capability</dt>
+                <dd>{pendingAction.capabilityLabel}</dd>
+                <dt>Action</dt>
+                <dd style={{ textTransform: 'capitalize' }}>{pendingAction.mode}</dd>
+              </dl>
+              <label>
+                Reason
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={1000}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder="Enter operational reason for this capability change"
+                  disabled={busy}
+                  autoFocus
+                />
+              </label>
+              {modalError && <p className="bo-inline-error" role="alert">{modalError}</p>}
+            </div>
+            <footer>
+              <button type="button" className="bo-button secondary" onClick={closeActionModal} disabled={busy}>Cancel</button>
+              <button
+                type="submit"
+                className={`bo-button ${pendingAction.mode === 'revoke' ? 'danger' : 'primary'}`}
+                disabled={busy}
+              >
+                {busy
+                  ? 'Saving…'
+                  : pendingAction.mode === 'revoke'
+                    ? 'Revoke capability'
+                    : pendingAction.mode === 'reactivate'
+                      ? 'Reactivate capability'
+                      : 'Grant capability'}
+              </button>
+            </footer>
+          </form>
+        </div>
       )}
     </>
   );

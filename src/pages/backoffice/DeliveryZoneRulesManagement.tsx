@@ -53,6 +53,11 @@ export const DeliveryZoneRulesManagement: FC = () => {
   // Transition form
   const [transitionReason, setTransitionReason] = useState('');
 
+  // Pair override removal modal
+  const [pendingRemoval, setPendingRemoval] = useState<{ override: DeliveryZonePairOverride; requestKey: string } | null>(null);
+  const [removalReason, setRemovalReason] = useState('');
+  const [removalError, setRemovalError] = useState('');
+
   const loadList = useCallback(async () => {
     setLoading(true);
     try {
@@ -181,23 +186,42 @@ export const DeliveryZoneRulesManagement: FC = () => {
     } finally { setBusy(false); }
   };
 
-  const handleRemoveOverride = async (ovr: DeliveryZonePairOverride) => {
-    if (!detail) return;
-    const reason = window.prompt(`Reason for removing ${ovr.origin_name} -> ${ovr.destination_name}:`);
-    if (!reason || !reason.trim()) return;
-    setBusy(true); setError(''); setNotice('');
+  const openRemoveOverrideModal = (ovr: DeliveryZonePairOverride) => {
+    setPendingRemoval({ override: ovr, requestKey: makeRequestKey('rs_ovr_del') });
+    setRemovalReason('');
+    setRemovalError('');
+  };
+
+  const closeRemoveOverrideModal = () => {
+    if (busy) return;
+    setPendingRemoval(null);
+    setRemovalReason('');
+    setRemovalError('');
+  };
+
+  const handleRemoveOverride = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail || !pendingRemoval || busy) return;
+    const trimmed = removalReason.trim();
+    if (!trimmed) {
+      setRemovalError('Please provide a reason for removing this pair override.');
+      return;
+    }
+    setBusy(true); setRemovalError(''); setError(''); setNotice('');
     try {
       const res = await removeDeliveryPairOverride({
         rule_set_id: detail.ruleset.id,
-        origin_locality_entity_id: ovr.origin_locality_entity_id,
-        destination_locality_entity_id: ovr.destination_locality_entity_id,
-        reason: reason.trim(),
-        request_key: makeRequestKey('rs_ovr_del'),
+        origin_locality_entity_id: pendingRemoval.override.origin_locality_entity_id,
+        destination_locality_entity_id: pendingRemoval.override.destination_locality_entity_id,
+        reason: trimmed,
+        request_key: pendingRemoval.requestKey,
       });
+      setPendingRemoval(null);
+      setRemovalReason('');
       setNotice(res.review_invalidated ? 'Pair override removed. Prior review was invalidated.' : 'Pair override removed.');
       await Promise.all([loadList(), loadDetail(detail.ruleset.id)]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove pair override.');
+      setRemovalError(err instanceof Error ? err.message : 'Could not remove pair override.');
     } finally { setBusy(false); }
   };
 
@@ -224,7 +248,7 @@ export const DeliveryZoneRulesManagement: FC = () => {
     <>
       <div className="bo-management-heading">
         <div>
-          <span className="bo-eyebrow">ADMINISTRATION · PHASE 2.5</span>
+          <span className="bo-eyebrow">DELIVERY CONFIGURATION</span>
           <h1>Delivery zone rulesets</h1>
           <p>Create, review, approve, and activate versioned delivery zone rates and directional inter-island overrides.</p>
         </div>
@@ -317,7 +341,7 @@ export const DeliveryZoneRulesManagement: FC = () => {
                     <td>{o.destination_name} ({o.destination_code})</td>
                     <td>{o.zone_code}</td>
                     <td>{o.rationale}</td>
-                    <td>{detail.ruleset.status === 'draft' && <button type="button" className="bo-row-action" disabled={busy} onClick={() => void handleRemoveOverride(o)}>Remove</button>}</td>
+                    <td>{detail.ruleset.status === 'draft' && <button type="button" className="bo-row-action" disabled={busy} onClick={() => openRemoveOverrideModal(o)}>Remove</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -375,6 +399,53 @@ export const DeliveryZoneRulesManagement: FC = () => {
             </table>
           </div>
         </section>
+      )}
+
+      {pendingRemoval && (
+        <div
+          className="bo-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeRemoveOverrideModal();
+          }}
+        >
+          <form className="bo-modal" role="dialog" aria-modal="true" aria-labelledby="remove-ovr-title" onSubmit={(e) => void handleRemoveOverride(e)}>
+            <header>
+              <div>
+                <span className="bo-eyebrow">PAIR OVERRIDE</span>
+                <h2 id="remove-ovr-title">Remove inter-island override</h2>
+              </div>
+              <button type="button" onClick={closeRemoveOverrideModal} aria-label="Close dialog" disabled={busy}>×</button>
+            </header>
+            <div className="bo-modal-body">
+              <dl className="bo-detail-list">
+                <dt>Origin</dt>
+                <dd>{pendingRemoval.override.origin_name} ({pendingRemoval.override.origin_code})</dd>
+                <dt>Destination</dt>
+                <dd>{pendingRemoval.override.destination_name} ({pendingRemoval.override.destination_code})</dd>
+              </dl>
+              <label>
+                Reason
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={1000}
+                  value={removalReason}
+                  onChange={(event) => setRemovalReason(event.target.value)}
+                  placeholder="Enter reason for removing this directional override"
+                  disabled={busy}
+                  autoFocus
+                />
+              </label>
+              {removalError && <p className="bo-inline-error" role="alert">{removalError}</p>}
+            </div>
+            <footer>
+              <button type="button" className="bo-button secondary" onClick={closeRemoveOverrideModal} disabled={busy}>Cancel</button>
+              <button type="submit" className="bo-button danger" disabled={busy}>
+                {busy ? 'Removing…' : 'Remove override'}
+              </button>
+            </footer>
+          </form>
+        </div>
       )}
     </>
   );
